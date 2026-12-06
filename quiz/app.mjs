@@ -52,6 +52,8 @@ const modeNotes = {
   turns: 'Игроки отвечают по кругу. Ошибся — вопрос переходит следующему.'
 };
 const correctFinal = new Set();
+const pendingFinalKey = 'vne-ocheredi-pending-final';
+let pendingFinal;
 const pendingPlayerTimers = new Set();
 
 function message(text) {
@@ -669,15 +671,46 @@ function saveLive() {
   return write('live', { room, game, tvRoom, title: pack.title, clock, finalChecks: [...correctFinal] });
 }
 
-function saveFinalCheck(id, checked) {
-  const activeRoom = room;
-  const ticket = game.ticket;
-  return update('live', live => {
+async function flushFinalChecks(pending) {
+  const { room: activeRoom, ticket, checks } = pending;
+  await update('live', live => {
     if (live?.room !== activeRoom || live.game?.phase !== 'final' || live.game.ticket !== ticket) return;
     const checkedIds = new Set(live.finalChecks || []);
-    if (checked) checkedIds.add(id); else checkedIds.delete(id);
+    for (const [id, checked] of Object.entries(checks)) {
+      if (!Object.hasOwn(live.game.finalAnswers, id)) continue;
+      if (checked) checkedIds.add(id); else checkedIds.delete(id);
+    }
     return { ...live, finalChecks: [...checkedIds] };
   });
+  if (pendingFinal !== pending) return;
+  pendingFinal = null;
+  try { sessionStorage.removeItem(pendingFinalKey); } catch {}
+}
+
+function saveFinalCheck(id, checked) {
+  const ticket = game.ticket;
+  const checks = pendingFinal?.room === room && pendingFinal.ticket === ticket ? pendingFinal.checks : {};
+  pendingFinal = { room, ticket, checks: { ...checks, [id]: checked } };
+  try { sessionStorage.setItem(pendingFinalKey, JSON.stringify(pendingFinal)); } catch {}
+  return flushFinalChecks(pendingFinal);
+}
+
+function restoreFinalChecks(live) {
+  if (Array.isArray(live.finalChecks)) {
+    for (const id of live.finalChecks) if (Object.hasOwn(game.finalAnswers, id)) correctFinal.add(id);
+  }
+  let pending;
+  try { pending = JSON.parse(sessionStorage.getItem(pendingFinalKey)); } catch {}
+  if (game.phase !== 'final' || pending?.room !== room || pending.ticket !== game.ticket) {
+    try { sessionStorage.removeItem(pendingFinalKey); } catch {}
+    return;
+  }
+  for (const [id, checked] of Object.entries(pending.checks)) {
+    if (!Object.hasOwn(game.finalAnswers, id)) continue;
+    if (checked) correctFinal.add(id); else correctFinal.delete(id);
+  }
+  pendingFinal = pending;
+  flushFinalChecks(pending).catch(localError);
 }
 
 function syncHost(changed = false, force = false) {
@@ -1081,9 +1114,7 @@ function initHost() {
             const saved = live.clock;
             clock = saved && typeof saved.key === 'string' && ['buzz', 'answer'].includes(saved.kind) && Number.isFinite(saved.total) &&
               (Number.isFinite(saved.left) || saved.until > Date.now() - 30_000) ? saved : null;
-            if (Array.isArray(live.finalChecks)) {
-              for (const id of live.finalChecks) if (Object.hasOwn(game.finalAnswers, id)) correctFinal.add(id);
-            }
+            restoreFinalChecks(live);
             if (game !== live.game) await saveLive().catch(localError);
             startHost();
             return;

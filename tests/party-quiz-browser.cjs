@@ -217,6 +217,30 @@ async function run() {
     await host.getByText('11/11', { exact: true }).waitFor();
     assert.equal(await host.getByRole('checkbox', { name: /Кубик Рубика/ }).isChecked(), true);
     assert.equal(await wrong.isChecked(), false);
+    const locker = await open(phoneHost, site);
+    await locker.evaluate(() => new Promise(resolve => {
+      const request = indexedDB.open('vne-ocheredi');
+      request.onsuccess = () => {
+        const store = request.result.transaction('drafts', 'readwrite').objectStore('drafts');
+        const hold = () => {
+          if (!window.unlockFinalChecks) store.get('live').onsuccess = hold;
+        };
+        hold();
+        resolve();
+      };
+    }));
+    const reloaded = host.waitForEvent('domcontentloaded');
+    await wrong.evaluate(input => {
+      input.click();
+      location.reload();
+    });
+    await reloaded;
+    await locker.evaluate(() => { window.unlockFinalChecks = true; });
+    await locker.close();
+    await wrong.waitFor();
+    assert.equal(await wrong.isChecked(), true);
+    await wrong.uncheck();
+    await savedGrade(false);
     const staleHost = await open(phoneHost, host.url());
     const staleGrade = staleHost.getByRole('checkbox', { name: /Кубик Рубика/ });
     await staleGrade.waitFor();
