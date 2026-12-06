@@ -665,6 +665,10 @@ function sendScreen() {
   screenConnection?.send({ type: 'screen', event: 'state', view: screenState(game, pack, invite, timerView()) });
 }
 
+function saveLive() {
+  return write('live', { room, game, tvRoom, title: pack.title, clock, finalChecks: [...correctFinal] });
+}
+
 function syncHost(changed = false, force = false) {
   if (!game) return;
   if (changed) armClock();
@@ -674,7 +678,7 @@ function syncHost(changed = false, force = false) {
   }
   if (changed) {
     sendScreen();
-    write('live', { room, game, tvRoom, title: pack.title, clock }).catch(localError);
+    saveLive().catch(localError);
     renderHost();
   }
 }
@@ -786,7 +790,7 @@ async function launch() {
     await storeDraftNow();
     try {
       await write('live-pack-' + room, pack);
-      await write('live', { room, game, tvRoom, title: pack.title });
+      await saveLive();
       if (previousRoom) await write('live-pack-' + previousRoom, null);
     } catch { localError(); }
     savedRoom = room;
@@ -1009,6 +1013,7 @@ function initHost() {
     }
     if (correct) {
       if (event.target.checked) correctFinal.add(correct); else correctFinal.delete(correct);
+      saveLive().catch(localError);
     }
   });
   app.addEventListener('change', async event => {
@@ -1063,7 +1068,10 @@ function initHost() {
             const saved = live.clock;
             clock = saved && typeof saved.key === 'string' && ['buzz', 'answer'].includes(saved.kind) && Number.isFinite(saved.total) &&
               (Number.isFinite(saved.left) || saved.until > Date.now() - 30_000) ? saved : null;
-            if (game !== live.game) await write('live', { room, game, tvRoom, title: pack.title }).catch(localError);
+            if (Array.isArray(live.finalChecks)) {
+              for (const id of live.finalChecks) if (Object.hasOwn(game.finalAnswers, id)) correctFinal.add(id);
+            }
+            if (game !== live.game) await saveLive().catch(localError);
             startHost();
             return;
           }

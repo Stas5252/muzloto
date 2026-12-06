@@ -203,6 +203,13 @@ async function run() {
     await Promise.all(players.filter(phone => phone !== winner).map((phone, index) => submit(phone, `Ответ ${index + 1}`)));
     await host.getByText('11/11', { exact: true }).waitFor();
     await host.getByRole('checkbox', { name: /Кубик Рубика/ }).check();
+    const wrong = host.getByRole('checkbox', { name: /Ответ 1$/ });
+    await wrong.check();
+    await wrong.uncheck();
+    await host.reload({ waitUntil: 'domcontentloaded' });
+    await host.getByText('11/11', { exact: true }).waitFor();
+    assert.equal(await host.getByRole('checkbox', { name: /Кубик Рубика/ }).isChecked(), true);
+    assert.equal(await wrong.isChecked(), false);
     await button(host, 'Открыть ставки').click();
     await tv.getByRole('heading', { name: 'Открываем ставки' }).waitFor();
     assert.equal(await tv.getByText('Кубик Рубика').count(), 0, 'A stake stays closed until the host opens it');
