@@ -203,12 +203,58 @@ async function run() {
     await Promise.all(players.filter(phone => phone !== winner).map((phone, index) => submit(phone, `Ответ ${index + 1}`)));
     await host.getByText('11/11', { exact: true }).waitFor();
     await host.getByRole('checkbox', { name: /Кубик Рубика/ }).check();
+    const wrong = host.getByRole('checkbox', { name: /Ответ 1$/ });
+    const wrongId = await wrong.getAttribute('data-correct');
+    const savedGrade = checked => host.waitForFunction(async ({ id, checked }) => {
+      const { read } = await import('./storage.mjs');
+      return (await read('live')).finalChecks.includes(id) === checked;
+    }, { id: wrongId, checked });
+    await wrong.check();
+    await savedGrade(true);
+    await wrong.uncheck();
+    await savedGrade(false);
+    await host.reload({ waitUntil: 'domcontentloaded' });
+    await host.getByText('11/11', { exact: true }).waitFor();
+    assert.equal(await host.getByRole('checkbox', { name: /Кубик Рубика/ }).isChecked(), true);
+    assert.equal(await wrong.isChecked(), false);
+    const locker = await open(phoneHost, site);
+    await locker.evaluate(() => new Promise(resolve => {
+      const request = indexedDB.open('vne-ocheredi');
+      request.onsuccess = () => {
+        const store = request.result.transaction('drafts', 'readwrite').objectStore('drafts');
+        const hold = () => {
+          if (!window.unlockFinalChecks) store.get('live').onsuccess = hold;
+        };
+        hold();
+        resolve();
+      };
+    }));
+    const reloaded = host.waitForEvent('domcontentloaded');
+    await wrong.evaluate(input => {
+      input.click();
+      location.reload();
+    });
+    await reloaded;
+    await locker.evaluate(() => { window.unlockFinalChecks = true; });
+    await locker.close();
+    await wrong.waitFor();
+    assert.equal(await wrong.isChecked(), true);
+    await wrong.uncheck();
+    await savedGrade(false);
+    const staleHost = await open(phoneHost, host.url());
+    const staleGrade = staleHost.getByRole('checkbox', { name: /Кубик Рубика/ });
+    await staleGrade.waitFor();
+    assert.equal(await staleGrade.isChecked(), true);
     await button(host, 'Открыть ставки').click();
     await tv.getByRole('heading', { name: 'Открываем ставки' }).waitFor();
     assert.equal(await tv.getByText('Кубик Рубика').count(), 0, 'A stake stays closed until the host opens it');
     await unhurried(host);
     await button(host, 'Сразу итоги').click();
     await tv.getByText('150 очков', { exact: true }).waitFor();
+    await staleGrade.uncheck();
+    await host.reload({ waitUntil: 'domcontentloaded' });
+    await host.locator('.result').getByText('150 очков', { exact: true }).waitFor();
+    await staleHost.close();
     assert.equal(await tv.locator('.scores li').count(), names.length);
     assert.equal(await tv.locator('.verdicts li').count(), names.length);
     assert.ok(scoreBottom <= 720, `TV scores should all fit at 1280×720, found bottom at ${scoreBottom}px`);
@@ -325,11 +371,20 @@ async function run() {
     for (let left = themes - 1; left > 1; left--) await host.locator('[data-action=strike]').first().click();
     const lastTheme = await host.locator('.question .eyebrow').innerText();
     await packTv.locator('.question .eyebrow', { hasText: lastTheme.replace(/^Финал · /i, '') }).waitFor();
+    await submit(seats[0], 'Ответ на отменённую тему');
+    await host.getByRole('checkbox', { name: /Ответ на отменённую тему/ }).check();
+    await unhurried(host);
+    await button(host, 'Отмена').click();
+    await unhurried(host);
+    await host.locator('[data-action=final-topic]').first().click();
+    assert.notEqual(await host.locator('.question .eyebrow').innerText(), lastTheme);
     for (const [index, seat] of seats.entries()) {
       await seat.getByRole('textbox', { name: 'Твой ответ' }).fill('Версия ' + (index + 1));
       await button(seat, 'Зафиксировать ответ').click();
     }
     await host.getByText('2/2', { exact: true }).waitFor();
+    await host.reload({ waitUntil: 'domcontentloaded' });
+    assert.equal(await host.getByRole('checkbox', { name: /Версия 1/ }).isChecked(), false);
     await button(host, 'Открыть ставки').click();
     await packTv.getByRole('heading', { name: 'Открываем ставки' }).waitFor();
     await button(host, 'Открыть: Боря').click();

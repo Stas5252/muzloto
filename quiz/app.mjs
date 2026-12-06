@@ -3,7 +3,7 @@ import { demoPack, validPack, restoreDraft, createGame, restoreGame, command, pu
   chooser, awaitingHandoff, finalTopics, remover, paces, pace, answerTime } from './game.mjs?v=22';
 import { connectRoom, token, validRoom } from './relay.mjs?v=3';
 import { screenState, validScreenState, photoChunkSize, photoBatchSize, screenPhotoChunk, validScreenPhoto } from './screen.mjs?v=7';
-import { read, write, photoData } from './storage.mjs?v=2';
+import { read, write, update, photoData } from './storage.mjs?v=3';
 import { listenForHost, pairHost, askPin, validPin, waitingUrl } from '../tv-pair.mjs?v=1';
 
 const app = document.querySelector('#app');
@@ -52,6 +52,8 @@ const modeNotes = {
   turns: 'Игроки отвечают по кругу. Ошибся — вопрос переходит следующему.'
 };
 const correctFinal = new Set();
+const pendingFinalKey = 'vne-ocheredi-pending-final';
+let pendingFinal;
 const pendingPlayerTimers = new Set();
 
 function message(text) {
@@ -665,6 +667,52 @@ function sendScreen() {
   screenConnection?.send({ type: 'screen', event: 'state', view: screenState(game, pack, invite, timerView()) });
 }
 
+function saveLive() {
+  return write('live', { room, game, tvRoom, title: pack.title, clock, finalChecks: [...correctFinal] });
+}
+
+async function flushFinalChecks(pending) {
+  const { room: activeRoom, ticket, checks } = pending;
+  await update('live', live => {
+    if (live?.room !== activeRoom || live.game?.phase !== 'final' || live.game.ticket !== ticket) return;
+    const checkedIds = new Set(live.finalChecks || []);
+    for (const [id, checked] of Object.entries(checks)) {
+      if (!Object.hasOwn(live.game.finalAnswers, id)) continue;
+      if (checked) checkedIds.add(id); else checkedIds.delete(id);
+    }
+    return { ...live, finalChecks: [...checkedIds] };
+  });
+  if (pendingFinal !== pending) return;
+  pendingFinal = null;
+  try { sessionStorage.removeItem(pendingFinalKey); } catch {}
+}
+
+function saveFinalCheck(id, checked) {
+  const ticket = game.ticket;
+  const checks = pendingFinal?.room === room && pendingFinal.ticket === ticket ? pendingFinal.checks : {};
+  pendingFinal = { room, ticket, checks: { ...checks, [id]: checked } };
+  try { sessionStorage.setItem(pendingFinalKey, JSON.stringify(pendingFinal)); } catch {}
+  return flushFinalChecks(pendingFinal);
+}
+
+function restoreFinalChecks(live) {
+  if (Array.isArray(live.finalChecks)) {
+    for (const id of live.finalChecks) if (Object.hasOwn(game.finalAnswers, id)) correctFinal.add(id);
+  }
+  let pending;
+  try { pending = JSON.parse(sessionStorage.getItem(pendingFinalKey)); } catch {}
+  if (game.phase !== 'final' || pending?.room !== room || pending.ticket !== game.ticket) {
+    try { sessionStorage.removeItem(pendingFinalKey); } catch {}
+    return;
+  }
+  for (const [id, checked] of Object.entries(pending.checks)) {
+    if (!Object.hasOwn(game.finalAnswers, id)) continue;
+    if (checked) correctFinal.add(id); else correctFinal.delete(id);
+  }
+  pendingFinal = pending;
+  flushFinalChecks(pending).catch(localError);
+}
+
 function syncHost(changed = false, force = false) {
   if (!game) return;
   if (changed) armClock();
@@ -673,8 +721,9 @@ function syncHost(changed = false, force = false) {
     lastPublicSend = Date.now();
   }
   if (changed) {
+    for (const id of correctFinal) if (!Object.hasOwn(game.finalAnswers, id)) correctFinal.delete(id);
     sendScreen();
-    write('live', { room, game, tvRoom, title: pack.title, clock }).catch(localError);
+    saveLive().catch(localError);
     renderHost();
   }
 }
@@ -786,7 +835,7 @@ async function launch() {
     await storeDraftNow();
     try {
       await write('live-pack-' + room, pack);
-      await write('live', { room, game, tvRoom, title: pack.title });
+      await saveLive();
       if (previousRoom) await write('live-pack-' + previousRoom, null);
     } catch { localError(); }
     savedRoom = room;
@@ -1008,7 +1057,9 @@ function initHost() {
       }
     }
     if (correct) {
-      if (event.target.checked) correctFinal.add(correct); else correctFinal.delete(correct);
+      const { checked } = event.target;
+      if (checked) correctFinal.add(correct); else correctFinal.delete(correct);
+      saveFinalCheck(correct, checked).catch(localError);
     }
   });
   app.addEventListener('change', async event => {
@@ -1063,7 +1114,8 @@ function initHost() {
             const saved = live.clock;
             clock = saved && typeof saved.key === 'string' && ['buzz', 'answer'].includes(saved.kind) && Number.isFinite(saved.total) &&
               (Number.isFinite(saved.left) || saved.until > Date.now() - 30_000) ? saved : null;
-            if (game !== live.game) await write('live', { room, game, tvRoom, title: pack.title }).catch(localError);
+            restoreFinalChecks(live);
+            if (game !== live.game) await saveLive().catch(localError);
             startHost();
             return;
           }
