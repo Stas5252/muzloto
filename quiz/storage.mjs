@@ -25,6 +25,21 @@ export async function write(key, value) {
   });
 }
 
+export async function update(key, change) {
+  const db = await opened;
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('drafts', 'readwrite');
+    const store = tx.objectStore('drafts');
+    const request = store.get(key);
+    request.onsuccess = () => {
+      const value = change(request.result);
+      if (value !== undefined) store.put(value, key);
+    };
+    tx.oncomplete = () => resolve();
+    tx.onabort = tx.onerror = () => reject(tx.error);
+  });
+}
+
 export async function photoData(file) {
   if (!/^image\/(jpeg|png|webp|gif|avif|bmp|heic|heif)$/.test(file.type) || file.size > 15_000_000) {
     throw new Error('Выберите фото до 15 МБ. Подойдут JPG, PNG и WebP.');

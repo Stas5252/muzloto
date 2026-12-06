@@ -3,7 +3,7 @@ import { demoPack, validPack, restoreDraft, createGame, restoreGame, command, pu
   chooser, awaitingHandoff, finalTopics, remover, paces, pace, answerTime } from './game.mjs?v=22';
 import { connectRoom, token, validRoom } from './relay.mjs?v=3';
 import { screenState, validScreenState, photoChunkSize, photoBatchSize, screenPhotoChunk, validScreenPhoto } from './screen.mjs?v=7';
-import { read, write, photoData } from './storage.mjs?v=2';
+import { read, write, update, photoData } from './storage.mjs?v=3';
 import { listenForHost, pairHost, askPin, validPin, waitingUrl } from '../tv-pair.mjs?v=1';
 
 const app = document.querySelector('#app');
@@ -669,6 +669,17 @@ function saveLive() {
   return write('live', { room, game, tvRoom, title: pack.title, clock, finalChecks: [...correctFinal] });
 }
 
+function saveFinalCheck(id, checked) {
+  const activeRoom = room;
+  const ticket = game.ticket;
+  return update('live', live => {
+    if (live?.room !== activeRoom || live.game?.phase !== 'final' || live.game.ticket !== ticket) return;
+    const checkedIds = new Set(live.finalChecks || []);
+    if (checked) checkedIds.add(id); else checkedIds.delete(id);
+    return { ...live, finalChecks: [...checkedIds] };
+  });
+}
+
 function syncHost(changed = false, force = false) {
   if (!game) return;
   if (changed) armClock();
@@ -1012,8 +1023,9 @@ function initHost() {
       }
     }
     if (correct) {
-      if (event.target.checked) correctFinal.add(correct); else correctFinal.delete(correct);
-      saveLive().catch(localError);
+      const { checked } = event.target;
+      if (checked) correctFinal.add(correct); else correctFinal.delete(correct);
+      saveFinalCheck(correct, checked).catch(localError);
     }
   });
   app.addEventListener('change', async event => {
