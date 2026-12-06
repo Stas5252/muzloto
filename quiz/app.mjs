@@ -688,6 +688,7 @@ function syncHost(changed = false, force = false) {
     lastPublicSend = Date.now();
   }
   if (changed) {
+    for (const id of correctFinal) if (!Object.hasOwn(game.finalAnswers, id)) correctFinal.delete(id);
     sendScreen();
     saveLive().catch(localError);
     renderHost();
