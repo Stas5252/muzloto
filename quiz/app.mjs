@@ -1,9 +1,9 @@
-import { autoPaces, autoView, deal, maxTypedAnswer, quickPack, revealSeconds, validAuto } from './auto.mjs?v=3';
+import { autoPaces, autoView, deal, maxTypedAnswer, quickPack, revealSeconds, validAuto } from './auto.mjs?v=4';
 import { demoPack, validPack, restoreDraft, createGame, restoreGame, command, publicState, kinds, points,
   standings, activeRound, roundIndex, roundQuestions, remainingQuestions, activeFinal, settle, modes, turnPlayer,
-  chooser, awaitingHandoff, finalTopics, remover, paces, pace, answerTime, currentQuestion, packSound } from './game.mjs?v=25';
+  chooser, awaitingHandoff, finalTopics, remover, paces, pace, answerTime, currentQuestion, packSound } from './game.mjs?v=26';
 import { connectRoom, token, validRoom } from './relay.mjs?v=3';
-import { screenState, validScreenState, photoChunkSize, photoBatchSize, screenPhotoChunk, validScreenPhoto } from './screen.mjs?v=10';
+import { screenState, validScreenState, photoChunkSize, photoBatchSize, screenPhotoChunk, validScreenPhoto } from './screen.mjs?v=11';
 import { read, write, update, photoData } from './storage.mjs?v=3';
 import { listenForHost, pairHost, askPin, validPin, waitingUrl } from '../tv-pair.mjs?v=1';
 
@@ -408,8 +408,8 @@ async function askAutoPack(packId) {
   dialog.innerHTML = `<form method="dialog"><h2 id="auto-setup-title">Без ведущего</h2>
     <label>Набор вопросов<select name="pack" disabled><option>Загружаем наборы…</option></select></label>
     <label>Правила<select name="style"><option value="race">Кто быстрее · автоматический ведущий</option><option value="all">Все отвечают одновременно</option></select></label>
-    <label data-length hidden>Длина партии<select name="length"><option value="short">Короткая · до 4 вопросов из каждого раунда</option>
-      <option value="full">Все вопросы с готовыми ответами</option></select></label>
+    <label data-length hidden>Длина партии<select name="length"><option value="full">Все вопросы с готовыми ответами</option>
+      <option value="short">Короткая · до 4 вопросов из каждого раунда</option></select></label>
     <p class="muted" data-setup-note></p>
     <div class="actions"><button value="start" class="button primary" disabled>Создать комнату</button>
       <button value="cancel" class="button quiet">Отмена</button></div>
@@ -559,7 +559,7 @@ function autoLobby() {
   return `<div class="dashboard auto-lobby">
     <section class="panel lobby-copy">
       <p class="eyebrow">Без ведущего · ${questionLabel(game.auto.deck.length)}</p><h1>${escape(pack.title)}</h1>
-      <p>${game.auto.style === 'race' ? 'Случайный игрок выбирает тему. Слушайте вопрос, после сигнала жмите кнопку. Отвечает самый быстрый! При ошибке право ответа переходит дальше.' : 'Выбирайте вариант или вводите ответ с телефона. Игра сама покажет решение и начислит очки.'}</p>
+      <p>${game.auto.style === 'race' ? 'Случайный игрок выбирает тему. Слушайте вопрос, после сигнала жмите кнопку. Отвечает самый быстрый! При ошибке снимаются очки и право ответа переходит дальше. В финале — ставки.' : 'Выбирайте вариант или вводите ответ с телефона. Игра сама покажет решение и начислит очки.'}</p>
       <p class="muted">Игра проверяет ответы и начисляет очки автоматически.</p>
       ${game.auto.style !== 'race' ? action('race-enable', 'Кто быстрее · автоматический ведущий', '', 'primary') : ''}<h2>Время на вопрос</h2>
       <div class="actions" role="group" aria-label="Время на вопрос">${autoPaces.map(seconds =>
@@ -583,20 +583,21 @@ function racePanel(view, question, phase, paused, id, pending = false) {
   const canPick = !paused && id === view.chooser && !pending;
   const timer = '<b data-seconds-left></b>';
   if (phase === 'board') return `<section class="panel auto-card"><p class="eyebrow">Выбор темы · раунд ${view.round}</p><h1>${canPick ? 'Твой ход!' : name + ' выбирает тему'}</h1>
-    <p class="intro">${canPick ? 'Выбери тему следующего вопроса.' : 'Ждём выбор игрока. Если время выйдет, тема выберется сама.'}</p>
-    <div class="auto-options">${view.topics.map(t => canPick ? action('race-topic', escape(t.title), `data-id="${escape(t.id)}"`, 'primary') : `<div class="auto-option"><span>${escape(t.title)}</span></div>`).join('')}</div>
+    <p class="intro">${canPick ? 'Выбери тему и стоимость вопроса.' : 'Ждём выбор игрока. Если время выйдет, тема выберется сама.'}</p>
+    <div class="board">${[...new Set(view.topics.map(t=>t.title))].map(title=>`<section class="topic"><h2>${escape(title)}</h2><div class="values">${view.topics.filter(t=>t.title===title).sort((a,b)=>a.value-b.value).map(t=>canPick ? action('race-topic',t.final?'Финал':String(t.value),`data-id="${escape(t.id)}" aria-label="${escape(title)} · ${t.value}"`,'value') : `<span class="value">${t.final?'Финал':t.value}</span>`).join('')}</div></section>`).join('')}</div>
     <div class="auto-status"><strong>${paused ? 'Пауза' : 'Выбор темы'}</strong>${timer}</div></section>`;
   if (!question) return '';
   const reveal = phase === 'reveal';
   const picture = reveal && question.answerImage || question.image;
   const canBuzz = Boolean(id && view.opened && !view.buzzed.includes(id) && !paused && !pending);
-  const status = paused ? 'Пауза' : reveal ? 'Правильный ответ' : view.stage === 'read' ? 'Слушаем вопрос…' :
+  const status = paused ? 'Пауза' : reveal ? 'Правильный ответ' : view.stage === 'read' ? 'Слушаем вопрос…' : view.stage === 'final' ? (view.submitted.includes(id) ? 'Ставка принята' : 'Финал: сделайте ставки и ответьте') :
     view.answering ? (own ? 'Твой ответ!' : 'Отвечает ' + answering) : view.racing ? 'Фиксируем первое нажатие…' : 'Жмите кнопку!';
   return `<section class="panel auto-card${picture ? ' with-photo' : ''}" data-number="${view.number}" data-phase="${phase}">
-    <div class="auto-meta"><span>${view.number} / ${view.total} · ${escape(question.category)}</span><strong>Раунд ${view.round}</strong></div>
+    <div class="auto-meta"><span>${view.number} / ${view.total} · ${escape(question.category)}</span><strong>${view.finalBet ? 'Финал со ставками' : 'Раунд ' + view.round + ' · ' + view.value + ' очков'}</strong></div>
     <div class="auto-body">${picture ? `<img class="auto-photo" src="${escape(picture)}" alt="Фото к вопросу">` : ''}
       <div class="auto-copy"><h1>${escape(question.prompt)}</h1>
-      ${reveal ? `<div class="auto-fact"><strong>${escape(question.answer)}</strong>${view.explanation ? '<p>' + escape(view.explanation) + '</p>' : ''}${id && view.gains?.[id] ? '<p>+' + view.gains[id] + ' очков!</p>' : ''}</div>` :
+      ${reveal ? `<div class="auto-fact"><strong>${escape(question.answer)}</strong>${view.explanation ? '<p>' + escape(view.explanation) + '</p>' : ''}${id && view.gains?.[id] ? '<p>' + (view.gains[id]>0?'+':'') + view.gains[id] + ' очков</p>' : ''}</div>` :
+      view.stage === 'final' ? (id && !view.submitted.includes(id) ? `<form class="auto-answer-form"><label>Ответ<input name="answer" required maxlength="${maxTypedAnswer}" placeholder="Твой ответ" autocomplete="off"></label><label>Ставка (до ${view.maxWagers[id]})<input name="wager" type="number" min="0" max="${view.maxWagers[id]}" value="0" required></label><button class="button primary" ${paused || pending ? 'disabled' : ''}>Зафиксировать</button></form>` : `<p>Ответили ${view.submitted.length} человек</p>`) :
       own && !paused ? (view.choices.length ? `<div class="auto-options">${view.choices.map((c,i) => action('choose', escape(c), 'data-choice="' + i + '" ' + (pending ? 'disabled' : ''), 'primary')).join('')}</div>` :
         `<form class="auto-answer-form"><input name="answer" required maxlength="${maxTypedAnswer}" placeholder="Твой ответ" autocomplete="off" ${pending ? 'disabled' : ''}><button class="button primary" ${pending ? 'disabled' : ''}>Ответить</button></form>`) :
       id ? `<button class="buzzer compact" data-action="race-buzz" ${canBuzz ? '' : 'disabled'}><span>↯</span><strong>${canBuzz ? 'Ответить' : status}</strong></button>` : ''}
@@ -837,7 +838,7 @@ function narrateRace(stage, question) {
   if (!window.speechSynthesis || game.paused) return;
   const name = game.players[game.chooser]?.name || '';
   const answerer = game.players[game.answering]?.name || '';
-  const copy = {pick: name + ', выбирай тему!', read: question?.prompt || 'Слушайте вопрос.', buzz: 'Время! Кто быстрее?', answer: answerer + ', твой ответ.', reveal: 'Правильный ответ: ' + (question?.answer || '')}[stage];
+  const copy = {pick: name + ', выбирай тему и стоимость вопроса!', read: (question?.category ? 'Тема: ' + question.category + '. ' : '') + (question?.prompt || 'Слушайте вопрос.'), buzz: 'Внимание, кнопки открыты!', answer: answerer + ', ты первый! Твой ответ.', final: 'Финал! Сделайте ставки и напишите ответ. У вас сорок пять секунд.', reveal: (()=>{const winner=Object.entries(game.auto.gains).find(([,v])=>v>0);return (winner ? game.players[winner[0]]?.name + ', верно! Плюс ' + winner[1] + ' очков. ' : 'Правильный ответ: ') + (question?.answer || '')})()}[stage];
   if (!copy) return;
   try {
     speechSynthesis.cancel();
@@ -858,7 +859,7 @@ function armClock() {
   // The answer clock starts for whoever pressed the button or answers after a miss: they have heard the question already.
   const race = game.auto?.style === 'race';
   const stage = race ? (game.phase === 'board' ? 'pick' : game.phase === 'reveal' ? 'reveal' :
-    game.phase === 'question' ? (game.auto.stage === 'read' ? 'read' : game.answering ? 'answer' : game.race.length ? '' : 'buzz') : '') : '';
+    game.phase === 'question' ? (game.auto.stage === 'read' ? 'read' : game.auto.stage === 'final' ? 'final' : game.answering ? 'answer' : game.race.length ? '' : 'buzz') : '') : '';
   const kind = race ? (stage ? (['answer','reveal'].includes(stage) ? 'answer' : 'buzz') : '') :
     game.auto ? (game.phase === 'question' ? 'buzz' : game.phase === 'reveal' ? 'answer' : '') :
     !seconds || game.phase !== 'question' ? '' : game.answering ? (game.opened || game.buzzed.length > 1 ? 'answer' : '') :
@@ -869,7 +870,7 @@ function armClock() {
   else if (clock?.key !== key) {
     const audio = game.auto && currentQuestion(pack, game)?.audio;
     const q = currentQuestion(pack,game);
-    const total = (race ? ({ pick: 20, read: audio ? 25 : Math.max(4, Math.min(35, Math.ceil((q?.prompt.length || 0)/13)+2)), buzz: seconds, answer: answerTime, reveal: revealSeconds })[stage] :
+    const total = (race ? ({ pick: 20, read: audio ? 25 : Math.max(4, Math.min(35, Math.ceil(((q?.prompt.length || 0)+(q?.category.length || 0))/11)+3)), buzz: seconds, answer: answerTime, final: 45, reveal: revealSeconds })[stage] :
       kind === 'buzz' ? (audio ? Math.max(30, seconds) : seconds) : game.auto ? revealSeconds : answerTime) * 1000;
     clock = { key, kind, total, until: Date.now() + total };
     if (race) { narrateRace(stage, q); if(stage === 'buzz') playSignal(); }
@@ -1175,9 +1176,9 @@ async function downloadDeck() {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
-function chooseOnDevice(choice) {
+function chooseOnDevice(choice,wager) {
   const id = game.auto.seat;
-  if (id && !voteExpired() && command(game, pack, { type: 'choose', choice, id, ticket: game.ticket })) syncHost(true);
+  if (id && !voteExpired() && command(game, pack, { type: 'choose', choice, wager, id, ticket: game.ticket })) syncHost(true);
 }
 
 async function hostButton(button) {
@@ -1352,7 +1353,8 @@ function initHost() {
     if (!event.target.matches('.auto-answer-form')) return;
     event.preventDefault();
     if (game?.auto && !game.paused && game.phase === 'question') {
-      chooseOnDevice(new FormData(event.target).get('answer').trim());
+      const data = new FormData(event.target);
+      chooseOnDevice(data.get('answer').trim(), data.has('wager') ? Number(data.get('wager')) : undefined);
     }
   });
   app.addEventListener('input', event => {
@@ -1731,12 +1733,12 @@ function initPlayer() {
 
   connection = connectRoom(room, receive, active => { setNetwork(active); ping(); });
   setNetwork(currentNetwork);
-  function submitChoice(choice) {
+  function submitChoice(choice,wager) {
     if (!player || !state?.auto || state.paused || state.phase !== 'question' || pending ||
-        state.auto.submitted.includes(player.id) || (state.auto.style === 'race' && state.auto.answering !== player.id)) return;
+        state.auto.submitted.includes(player.id) || (state.auto.style === 'race' && state.auto.stage !== 'final' && state.auto.answering !== player.id)) return;
     selected = { choice, ticket: state.ticket, id: player.id };
     remember(choiceKey, selected);
-    reliable({ type: 'choose', choice });
+    reliable({ type: 'choose', choice, wager });
   }
   // A touch counts the moment the finger lands; a click event arrives only after it lifts.
   app.addEventListener('pointerdown', event => {
@@ -1776,7 +1778,7 @@ function initPlayer() {
       ping();
     } else if (event.target.matches('.auto-answer-form')) {
       const answer = data.get('answer')?.trim();
-      if (answer && /[\p{L}\p{N}]/u.test(answer)) submitChoice(answer);
+      if (answer && /[\p{L}\p{N}]/u.test(answer)) submitChoice(answer,data.has('wager')?Number(data.get('wager')):undefined);
     } else if (event.target.id === 'final-form') {
       const answer = data.get('answer').trim();
       const wager = Number(data.get('wager'));
