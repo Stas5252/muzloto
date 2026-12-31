@@ -149,7 +149,22 @@ export function autoFinal(pack, id) {
 
 const answerChoices = (auto,card) => auto.style==='race'&&auto.answerStyle==='open' ? [] : card?.choices || [];
 function acceptedText(question,card,input){
-  const values=[...aliases(question.answer),...(card.final?finalAliases.get(question.answer)||[]:[])];
+  const full=question.answer;
+  const values=[full,...aliases(full),...(card.final?finalAliases.get(full)||[]:[])];
+  // Many packs include a short answer followed by a parenthetical fact or explanation.
+  // Keep the full label as well as the actual answer, without accepting unrelated fragments.
+  for(const answer of [...values]){
+    const core=answer.replace(/\s*\([^()]+\)/gu,'').trim();
+    if(core && core!==answer)values.push(core);
+    const parenthesis=/^(.+?)\s*\(([^()]+)\)/u.exec(answer);
+    if(parenthesis){
+      const base=parenthesis[1].trim(), alt=parenthesis[2].trim();
+      if(base)values.push(base);
+      if(alt.split(/\s+/u).length<=3 && ((/\p{Script=Cyrillic}/u.test(base)&&/^[\p{Script=Latin}\p{N}\s'’.-]+$/u.test(alt))||(/\p{Script=Latin}/u.test(base)&&/^[\p{Script=Cyrillic}\p{N}\s'’.-]+$/u.test(alt))))values.push(alt);
+    }
+    const colon=/^([^:]{2,100}):\s+.+/u.exec(core);
+    if(colon && !/^(ответ|верно|правильно)$/iu.test(colon[1].trim()))values.push(colon[1].trim());
+  }
   const value=normalize(input);
   if(values.some(v=>normalize(v)===value))return true;
   // Accept a single unmistakable Russian/Latin surname for a full proper name.
