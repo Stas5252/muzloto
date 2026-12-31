@@ -174,7 +174,7 @@ export const restoreGame = game => game;
 
 // Phones report their own reaction time, so a slow connection does not lose to a fast one.
 export function settle(game) {
-  if (!game.race?.length) return false;
+  if (game.paused || !game.race?.length) return false;
   const ranked = [...game.race].sort((a, b) => a.ms - b.ms).map(entry => entry.id);
   game.race = [];
   if (!game.answering) game.answering = ranked.shift();
