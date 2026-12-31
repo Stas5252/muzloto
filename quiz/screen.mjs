@@ -1,5 +1,5 @@
-import { autoView, validAuto } from './auto.mjs?v=5';
-import { activeRound, activeFinal, currentQuestion, roundIndex, chooser, awaitingHandoff, finalTopics, remover, packImage, packSound, modes } from './game.mjs?v=27';
+import { autoView, validAuto } from './auto.mjs?v=6';
+import { activeRound, activeFinal, currentQuestion, roundIndex, chooser, awaitingHandoff, finalTopics, remover, packImage, packSound, modes } from './game.mjs?v=28';
 import { bundledImages } from './starter.mjs?v=17';
 
 export const photoChunkSize = 16_000;
