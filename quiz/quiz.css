@@ -398,6 +398,20 @@ html, .values { scrollbar-color: #6c7793 #242b39; scrollbar-width: thin; }
 .score-dialog h2 { margin: 0; overflow-wrap: anywhere; }
 .score-dialog label { display: grid; gap: 6px; }
 .score-dialog input { width: 100%; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--ink); color: var(--paper); font: inherit; font-size: 1.4rem; font-weight: 800; }
+.auto-setup { width: min(540px, calc(100vw - 24px)); }
+.auto-setup label[hidden], .auto-setup p:empty { display: none; }
+.auto-setup select, .auto-answer-form input {
+  min-width: 0;
+  width: 100%;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--ink);
+  color: var(--paper);
+  font: inherit;
+}
+.auto-answer-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.auto-copy audio { width: 100%; }
 .score-steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .score-steps button { min-height: 44px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); color: var(--paper); font: inherit; font-weight: 700; cursor: pointer; }
 .score-steps button[data-times] { grid-column: span 3; }
@@ -590,7 +604,7 @@ html, .values { scrollbar-color: #6c7793 #242b39; scrollbar-width: thin; }
 .with-photo .auto-body { grid-template-columns: minmax(0, .86fr) minmax(0, 1.14fr); }
 .auto-photo { width: 100%; max-height: 44vh; object-fit: contain; border-radius: 8px; }
 .auto-copy { display: grid; gap: clamp(14px, 2vh, 26px); }
-.auto-copy h1 { font-size: clamp(1.7rem, 3.25vw, 3.35rem); line-height: 1.15; text-wrap: balance; }
+.auto-copy h1 { font-size: clamp(1.7rem, 3.25vw, 3.35rem); line-height: 1.15; text-wrap: balance; white-space: pre-line; overflow-wrap: anywhere; }
 .auto-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .auto-option {
   display: flex;
@@ -628,6 +642,7 @@ button.auto-option:enabled:active { background: #484051; }
 .auto-fact { padding-left: 14px; border-left: 3px solid var(--green); }
 .auto-fact strong { display: block; margin-bottom: 4px; color: var(--green); }
 .auto-fact p { line-height: 1.38; }
+.auto-fact p { white-space: pre-line; overflow-wrap: anywhere; }
 .tv .auto-card { padding: clamp(16px, 2.4vh, 32px) 2.2vw; gap: 1.5vh; }
 .tv .auto-meta, .tv .auto-status, .tv .auto-fact { font-size: clamp(1rem, 1.6vw, 1.65rem); }
 .tv .auto-copy h1 { font-size: clamp(1.8rem, min(3.55vw, 5vh), 4.5rem); }

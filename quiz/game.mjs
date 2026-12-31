@@ -1,4 +1,4 @@
-import { autoHost, autoView, choose } from './auto.mjs';
+import { autoFinal, autoHost, autoPoints, autoView, choose } from './auto.mjs?v=2';
 import { demoPack, bundledImages, legacyZodiacImages, zodiacPrompt } from './starter.mjs?v=17';
 export { demoPack };
 
@@ -125,6 +125,9 @@ export function findQuestion(pack, id) {
   }
   return null;
 }
+
+export const currentQuestion = (pack, game) =>
+  (game.auto && autoFinal(pack, game.current)) || findQuestion(pack, game.current);
 
 export const roundIndex = game => game.roundIndex ?? 0;
 export const activeRound = (pack, game) => pack.rounds[roundIndex(game)];
@@ -347,7 +350,7 @@ function applyPlayer(game, pack, action) {
     return true;
   }
   if (!player || game.paused || action.ticket !== game.ticket) return false;
-  if (game.auto) return choose(game, findQuestion(pack, game.current), action);
+  if (game.auto) return choose(game, currentQuestion(pack, game), action);
   if (action.type === 'strike') return remover(game) === id && strike(game, pack, action.topic);
   if (action.type === 'buzz' && game.phase === 'question' && game.opened && !game.buzzed.includes(id)) {
     game.buzzed.push(id);
@@ -375,7 +378,7 @@ export function command(game, pack, action, host = false) {
     return true;
   }
   if (game.auto && host) {
-    if (!autoHost(game, pack, findQuestion(pack, game.current), action)) return false;
+    if (!autoHost(game, pack, currentQuestion(pack, game), action)) return false;
     game.revision++;
     return true;
   }
@@ -397,7 +400,7 @@ export function command(game, pack, action, host = false) {
 }
 
 export function publicState(game, pack) {
-  const question = findQuestion(pack, game.current);
+  const question = currentQuestion(pack, game);
   const closed = awaitingHandoff(game, pack);
   // In the final the phones show the question next to the answer field.
   const shown = game.phase === 'final' ? activeFinal(pack, game) : question && !closed ? question : null;
@@ -406,10 +409,16 @@ export function publicState(game, pack) {
     phase: game.phase, revision: game.revision, ticket: game.ticket, players: standings(game),
     roundNumber: roundIndex(game) + 1, roundTotal: pack.rounds.length, roundTitle: activeRound(pack, game).title,
     answering: game.answering, queue: [...game.queue], buzzed: [...game.buzzed], opened: game.opened,
-    category: question?.category || '', value: question ? points(question) : null, modifier: question?.kind === 'modifier',
+    category: question?.category || '', value: question ? (game.auto ? autoPoints(game.auto, question) : points(question)) : null,
+    modifier: question?.kind === 'modifier',
     // The phone repeats the TV for those who sit far from it: the text and a pack picture, never the answer before the reveal.
-    prompt: shown && shown.prompt !== shown.category ? shown.prompt : '',
+    prompt: shown && (game.auto || shown.prompt !== shown.category) ? shown.prompt : '',
     sound: Boolean(shown?.audio),
+    ...(game.auto && shown && {
+      audio: game.phase === 'question' ? shown.audio : '',
+      answerAudio: game.phase === 'reveal' ? shown.answerAudio : '',
+      answerImage: game.phase === 'reveal' ? shown.answerImage : ''
+    }),
     image: shown && (bundledImages.has(shown.image) || packImage(shown.image)) ? shown.image : '',
     answer: game.phase === 'reveal' && question ? question.answer : '',
     title: pack.title, finalTopic: activeFinal(pack, game)?.topic || '', submitted: Object.keys(game.finalAnswers),

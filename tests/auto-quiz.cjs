@@ -1,7 +1,9 @@
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 
 (async () => {
-  const { validPack, createGame, command, publicState, findQuestion } = await import('../quiz/game.mjs');
+  const { validPack, createGame, command, publicState, findQuestion, currentQuestion, demoPack } = await import('../quiz/game.mjs');
   const { validScreenState, screenState } = await import('../quiz/screen.mjs');
   const { quickPack, deal } = await import('../quiz/auto.mjs');
   const pack = validPack(quickPack());
@@ -77,4 +79,54 @@ const assert = require('node:assert/strict');
   }
   assert.equal(seen.size, 36);
   console.log('Auto quiz passed: 12 players, 3 matches, 36 unique questions, scoring, timeouts, pause and stale votes');
+
+  const directory = path.join(__dirname, '../quiz/packs');
+  const catalog = JSON.parse(fs.readFileSync(path.join(directory, 'index.json'), 'utf8'));
+  const existing = [demoPack, ...catalog.map(({ id }) => JSON.parse(fs.readFileSync(path.join(directory, id + '.json'), 'utf8')))];
+  for (const raw of existing) {
+    const pack = validPack(raw);
+    for (const format of ['short', 'full']) {
+      const game = createGame();
+      game.auto = deal(pack, { format });
+      assert.equal(new Set(game.auto.deck.map(card => card.id)).size, game.auto.deck.length, pack.title);
+      assert.ok(game.auto.deck.at(-1).final, pack.title);
+      if (format === 'short') {
+        assert.equal(game.auto.deck.length, 13, pack.title);
+        assert.equal(new Set(game.auto.deck.slice(0, 4).map(card => card.id.slice(0, 2))).size, 4);
+      } else {
+        const questions = pack.rounds.flatMap(round => round.categories.flatMap(theme => theme.questions));
+        const gradeable = questions.filter(q => q.kind !== 'modifier' && q.answer !== 'Оценивает ведущий');
+        assert.equal(game.auto.deck.length, gradeable.length + 1, pack.title);
+      }
+      const host = (type, options = {}) => command(game, pack, { type, ...options }, true);
+      command(game, pack, { type: 'join', id: 'p0', name: 'Игрок' });
+      assert.ok(host('start'));
+      const total = game.auto.deck.length;
+      for (let i = 0; i < total; i++) {
+        const card = game.auto.deck[i];
+        const question = currentQuestion(pack, game);
+        const waiting = publicState(game, pack);
+        assert.equal(waiting.auto.total, total);
+        assert.equal(waiting.auto.number, i + 1);
+        assert.equal(waiting.auto.final, i === total - 1);
+        assert.equal(waiting.audio, question.audio);
+        assert.equal(waiting.answer, '');
+        assert.ok(validScreenState(screenState(game, pack)), `${pack.title} question ${i + 1}`);
+        assert.equal(question.kind === 'modifier' || question.answer === 'Оценивает ведущий', false);
+        const choice = card.choices.length ? card.correct : question.answer.split(/\s+[\\/]\s+|\.\s*Подойд[её]т\s+/iu)[0];
+        const score = game.players.p0.score;
+        assert.ok(command(game, pack, { type: 'choose', id: 'p0', ticket: game.ticket, choice }));
+        const award = (card.final ? 200 : 100) + (i >= 2 ? 50 : 0);
+        assert.equal(game.players.p0.score, score + award);
+        assert.ok(validScreenState(screenState(game, pack)), `${pack.title} reveal ${i + 1}`);
+        assert.equal(publicState(game, pack).answer, question.answer);
+        assert.equal(publicState(game, pack).answerAudio, question.answerAudio);
+        assert.ok(host('advance', { ticket: game.ticket, phase: 'reveal' }));
+      }
+      assert.equal(game.phase, 'results');
+      assert.ok(host('again'));
+      assert.equal(game.auto.format, format);
+    }
+  }
+  console.log(`All ${existing.length} existing decks played to completion in both automatic formats`);
 })().catch(error => { console.error(error); process.exitCode = 1; });

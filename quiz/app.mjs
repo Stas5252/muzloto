@@ -1,9 +1,9 @@
-import { autoPaces, autoView, deal, quickPack, revealSeconds, validAuto } from './auto.mjs';
-import { demoPack, validPack, restoreDraft, createGame, restoreGame, command, publicState, findQuestion, kinds, points,
+import { autoPaces, autoView, deal, maxTypedAnswer, quickPack, revealSeconds, validAuto } from './auto.mjs?v=2';
+import { demoPack, validPack, restoreDraft, createGame, restoreGame, command, publicState, kinds, points,
   standings, activeRound, roundIndex, roundQuestions, remainingQuestions, activeFinal, settle, modes, turnPlayer,
-  chooser, awaitingHandoff, finalTopics, remover, paces, pace, answerTime } from './game.mjs?v=23';
+  chooser, awaitingHandoff, finalTopics, remover, paces, pace, answerTime, currentQuestion, packSound } from './game.mjs?v=24';
 import { connectRoom, token, validRoom } from './relay.mjs?v=3';
-import { screenState, validScreenState, photoChunkSize, photoBatchSize, screenPhotoChunk, validScreenPhoto } from './screen.mjs?v=8';
+import { screenState, validScreenState, photoChunkSize, photoBatchSize, screenPhotoChunk, validScreenPhoto } from './screen.mjs?v=9';
 import { read, write, update, photoData } from './storage.mjs?v=3';
 import { listenForHost, pairHost, askPin, validPin, waitingUrl } from '../tv-pair.mjs?v=1';
 
@@ -42,6 +42,7 @@ let storeTimer;
 let localFailure = false;
 let sound;
 let library = [];
+let loadingLibrary;
 let chosenPack = stored('vne-ocheredi-pack') || 'draft';
 let raceTimer;
 let wakeLock;
@@ -388,6 +389,58 @@ function packCards() {
   return [own, ...library];
 }
 
+function loadLibrary() {
+  return loadingLibrary ||= fetch('./packs/index.json').then(response => {
+    if (!response.ok) throw new Error('Список наборов не загрузился. Попробуйте ещё раз.');
+    return response.json();
+  }).then(list => {
+    library = list.filter(item => /^[a-z0-9-]{1,24}$/.test(item?.id) && typeof item.title === 'string' && Array.isArray(item.themes));
+  }).catch(error => {
+    loadingLibrary = null;
+    throw error;
+  });
+}
+
+async function askAutoPack(packId) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'score-dialog auto-setup';
+  dialog.setAttribute('aria-labelledby', 'auto-setup-title');
+  dialog.innerHTML = `<form method="dialog"><h2 id="auto-setup-title">Без ведущего</h2>
+    <label>Набор вопросов<select name="pack" disabled><option>Загружаем наборы…</option></select></label>
+    <label data-length hidden>Длина партии<select name="length"><option value="short">Короткая · до 4 вопросов из каждого раунда</option>
+      <option value="full">Все вопросы с готовыми ответами</option></select></label>
+    <p class="muted" data-setup-note></p>
+    <div class="actions"><button value="start" class="button primary" disabled>Создать комнату</button>
+      <button value="cancel" class="button quiet">Отмена</button></div>
+  </form>`;
+  const form = dialog.querySelector('form');
+  const select = form.elements.pack;
+  const refresh = () => { form.querySelector('[data-length]').hidden = select.value === 'quick'; };
+  select.addEventListener('change', refresh);
+  document.body.append(dialog);
+  return new Promise(resolve => {
+    dialog.addEventListener('close', () => {
+      const settings = dialog.returnValue === 'start' && !select.disabled
+        ? { id: select.value, format: select.value === 'quick' ? 'quick' : form.elements.namedItem('length').value } : null;
+      dialog.remove();
+      resolve(settings);
+    }, { once: true });
+    dialog.showModal();
+    loadLibrary().catch(() => {
+      form.querySelector('[data-setup-note]').textContent = 'Готовые наборы не загрузились. Можно сыграть в разминку или выбрать набор из редактора.';
+    }).then(() => {
+      if (!dialog.open) return;
+      const cards = [{ id: 'quick', title: 'Разминка · 12 вопросов' }, ...packCards()];
+      select.replaceChildren(...cards.map(card => new Option(card.title, card.id)));
+      const preferred = packId || stored('vne-ocheredi-auto-pack') || (chosenPack === 'draft' ? 'quick' : chosenPack);
+      select.value = cards.some(card => card.id === preferred) ? preferred : 'quick';
+      select.disabled = false;
+      form.querySelector('[value="start"]').disabled = false;
+      refresh();
+    });
+  });
+}
+
 function renderHome() {
   document.body.classList.add('home');
   const cards = packCards();
@@ -407,7 +460,7 @@ function renderHome() {
       <p class="intro">Играйте с друзьями на телефонах и большом экране.</p>
       ${resume}
       <button class="auto-entry" type="button" data-action="auto">
-        <span><strong>Без ведущего</strong><small>12 вопросов · Фото, факты и логика</small></span><b aria-hidden="true">→</b>
+        <span><strong>Без ведущего</strong><small>Выберите готовый набор или разминку</small></span><b aria-hidden="true">→</b>
       </button>
       <p class="classic-label">С ведущим</p>
       <div class="hero-facts"><strong>${questionLabel(count)}</strong>${photos ? `<span>${questionLabel(photos)} с фото</span>` : ''}${chosen.finals ? '<span>Финал со ставками</span>' : ''}</div>
@@ -419,7 +472,8 @@ function renderHome() {
     <div class="pack-list" role="radiogroup" aria-label="Набор вопросов">${cards.map(card => `<button type="button" class="pack-card" role="radio"
       aria-checked="${card.id === chosen.id}" data-action="choose-pack" data-id="${escape(card.id)}"><strong>${escape(card.title)}</strong>
       <span>${escape(card.description)}</span><small>${questionLabel(card.questions)}</small></button>`).join('')}</div>
-    <div class="actions pack-go">${action('launch', savedRoom ? 'Новая игра с этим набором' : 'Создать комнату с этим набором', '', 'primary')}</div></section>
+    <div class="actions pack-go">${action('launch', savedRoom ? 'Новая игра с этим набором' : 'Создать комнату с этим набором', '', 'primary')}
+      ${action('auto', 'Играть без ведущего', `data-id="${escape(chosen.id)}"`)}</div></section>
   <section class="home-deck"><div class="deck-title"><h2>${escape(chosen.title)}</h2><span>${chosen.themes.length} ${chosen.themes.length === 1 ? 'раунд' : 'раунда'}</span></div>
     <div class="deck-rounds">${chosen.themes.map((titles, index) => `<article class="deck-round" data-stage="${index + 1}">
       <p class="eyebrow">Раунд ${index + 1}</p>${chosen.id === 'draft' ? `<h3>${escape(draft.rounds[index].title)}</h3>` : ''}
@@ -503,8 +557,8 @@ function autoLobby() {
   const seat = game.players[game.auto.seat];
   return `<div class="dashboard auto-lobby">
     <section class="panel lobby-copy">
-      <p class="eyebrow">Без ведущего · 1–12 игроков</p><h1>Играют все</h1>
-      <p>Выберите один из четырёх вариантов. Когда все ответят или время выйдет, появится разбор.</p>
+      <p class="eyebrow">Без ведущего · ${questionLabel(game.auto.deck.length)}</p><h1>${escape(pack.title)}</h1>
+      <p>Выбирайте вариант или вводите ответ с телефона. Игра сама покажет решение и начислит очки.</p>
       <p class="muted">За верный ответ +100, в финале +200. С третьего верного ответа подряд ещё +50 за каждый.</p>
       <h2>Время на вопрос</h2>
       <div class="actions" role="group" aria-label="Время на вопрос">${autoPaces.map(seconds =>
@@ -522,16 +576,18 @@ function autoLobby() {
   </div>`;
 }
 
-function autoPanel(view, question, phase, paused, people, id, selected, sending = false) {
+function autoPanel(view, question, phase, paused, people, id, selected, sending = false, typed = '') {
   const reveal = phase === 'reveal';
+  const image = (reveal && question.answerImage) || question.image;
+  const audio = reveal ? question.answerAudio : question.audio;
   const submitted = view.submitted.includes(id);
   const canChoose = id && !paused && !reveal && !submitted && !sending;
   const gain = Number(view.gains?.[id]) || 0;
   const streak = Number(view.streaks?.[id]) || 0;
   const number = view.number;
-  const round = Math.ceil(number / 4);
+  const round = view.round ?? Math.ceil(number / 4);
   const status = paused ? 'Игра на паузе' : reveal ? (number === view.total ? 'Дальше — итоги' : 'Дальше — следующий вопрос') :
-    sending ? 'Отправляем…' : submitted ? 'Ответ принят' : id ? 'Выберите ответ' : 'Ждём ответы';
+    sending ? 'Отправляем…' : submitted ? 'Ответ принят' : id ? (view.choices.length ? 'Выберите ответ' : 'Напишите ответ') : 'Ждём ответы';
   const feedback = !id ? '' : !submitted ? 'Нет ответа' : gain ? `Верно! +${gain}${streak >= 3 ? ' · Серия ' + streak : ''}` : 'Мимо · 0 очков';
   const choices = view.choices.map((choice, i) => {
     const picked = i === selected && (submitted || sending);
@@ -542,14 +598,23 @@ function autoPanel(view, question, phase, paused, people, id, selected, sending 
     return id ? `<button type="button" class="auto-option${style}" data-action="choose" data-choice="${i}" aria-label="${escape(choice + description)}" aria-pressed="${picked}" ${canChoose ? '' : 'disabled'}>${contents}</button>` :
       `<div class="auto-option${style}">${contents}</div>`;
   }).join('');
-  return `<section class="panel auto-card${question.image ? ' with-photo' : ''}" data-stage="${round}" data-number="${number}">
-    <div class="auto-meta"><span>${number} / ${view.total} · ${escape(question.category)}</span><strong>${round === 3 ? 'Финал ×2' : 'Раунд ' + round}</strong></div>
+  const written = !view.choices.length && !reveal && id ? `<form class="auto-answer-form">
+    <input name="answer" aria-label="Ваш ответ" placeholder="Ваш ответ" autocomplete="off" maxlength="${maxTypedAnswer}" value="${escape(selected ?? typed)}" ${canChoose ? 'required' : 'disabled'}>
+    <button class="button primary" type="submit" ${canChoose ? '' : 'disabled'}>Отправить</button>
+  </form>` : '';
+  const showAnswer = reveal && (!view.choices.length || question.answer !== view.choices[view.correct]);
+  const showDetails = reveal && (feedback || showAnswer || view.explanation);
+  return `<section class="panel auto-card${image ? ' with-photo' : ''}" data-stage="${round}" data-number="${number}" data-phase="${phase}">
+    <div class="auto-meta"><span>${number} / ${view.total}${question.category === question.prompt ? '' : ' · ' + escape(question.category)}</span><strong>${(view.final ?? (round === 3)) ? 'Финал ×2' : 'Раунд ' + round}</strong></div>
     <div class="auto-body">
-      ${question.image ? `<img class="auto-photo" src="${escape(question.image)}" alt="Фото к вопросу">` : ''}
+      ${image ? `<img class="auto-photo" src="${escape(image)}" alt="${reveal && question.answerImage ? 'Фото с ответом' : 'Фото к вопросу'}">` : ''}
       <div class="auto-copy">
         <h1>${escape(question.prompt)}</h1>
-        <div class="auto-options">${choices}</div>
-        ${reveal ? `<div class="auto-fact" role="status">${feedback ? `<strong>${feedback}</strong>` : ''}<p>${escape(view.explanation)}</p></div>` : ''}
+        ${id && packSound(audio) ? `<audio controls preload="none" aria-label="${reveal ? 'Звук ответа' : 'Звук вопроса'}" src="${escape(audio)}"></audio>` : ''}
+        ${choices ? `<div class="auto-options">${choices}</div>` : written}
+        ${showDetails ? `<div class="auto-fact" role="status">${feedback ? `<strong>${feedback}</strong>` : ''}
+          ${showAnswer ? `<p><b>${escape(question.answer)}</b></p>` : ''}
+          ${view.explanation ? `<p>${escape(view.explanation)}</p>` : ''}</div>` : ''}
       </div>
     </div>
     <div class="auto-status"><strong role="status">${status}</strong><span data-votes>Ответили ${view.submitted.length} из ${people}</span><b data-seconds-left></b></div>
@@ -595,7 +660,7 @@ function lobby() {
 function renderHost() {
   const phase = game.phase;
   const freshCard = game.auto && phase === 'question' && app.querySelector('.auto-card')?.dataset.number !== String(game.auto.index + 1);
-  const current = findQuestion(pack, game.current);
+  const current = currentQuestion(pack, game);
   const round = activeRound(pack, game);
   const stage = roundIndex(game) + 1;
   const remaining = remainingQuestions(pack, game);
@@ -613,7 +678,8 @@ function renderHost() {
   if (game.auto && current) {
     const seat = game.auto.seat;
     content = autoPanel(autoView(game, current), current, phase, game.paused,
-      Object.keys(game.players).length, seat, game.auto.votes[seat]);
+      Object.keys(game.players).length, seat, game.auto.votes[seat], false,
+      freshCard ? '' : app.querySelector('.auto-answer-form input')?.value);
   } else if (phase === 'question' || phase === 'reveal') {
     const queue = game.queue.map(id => game.players[id].name);
     const turns = game.mode === 'turns';
@@ -751,7 +817,8 @@ function armClock() {
   const key = kind && [kind, game.ticket, game.answering || game.buzzed.length].join(':');
   if (!kind) clock = null;
   else if (clock?.key !== key) {
-    const total = (kind === 'buzz' ? seconds : game.auto ? revealSeconds : answerTime) * 1000;
+    const audio = game.auto && currentQuestion(pack, game)?.audio;
+    const total = (kind === 'buzz' ? (audio ? Math.max(30, seconds) : seconds) : game.auto ? revealSeconds : answerTime) * 1000;
     clock = { key, kind, total, until: Date.now() + total };
   }
   if (clock && game.paused && clock.left === undefined) clock.left = Math.max(0, clock.until - Date.now());
@@ -907,7 +974,7 @@ function startHost() {
         ['question', 'reveal'].includes(game.phase) && Array.isArray(frame.indexes) &&
         frame.indexes.length <= photoBatchSize && Date.now() - lastPhotoReply > 120) {
       lastPhotoReply = Date.now();
-      const photo = findQuestion(pack, game.current)?.image;
+      const photo = currentQuestion(pack, game)?.image;
       if (!photo?.startsWith('data:')) return;
       for (const index of new Set(frame.indexes)) {
         const chunk = screenPhotoChunk(photo, index);
@@ -957,22 +1024,27 @@ function announceClosed(code, screenCode, view) {
   setTimeout(() => { clearInterval(repeat); players.close(); screens.close(); }, 5000);
 }
 
-async function launch(automatic = false) {
+async function launch(automatic = null) {
   if (screen === 'launching') return;
   const previousRoom = savedRoom;
   if (previousRoom && !confirm('Начать новую игру вместо сохранённой? Счёт старой комнаты будет сброшен.')) return;
   const previous = screen;
   screen = 'launching';
   try {
-    pack = automatic ? validPack(quickPack()) : await loadPack(previous === 'home' ? chosenPack : 'draft');
+    const nextPack = automatic?.id === 'quick' ? validPack(quickPack()) :
+      await loadPack(automatic?.id ?? (previous === 'home' ? chosenPack : 'draft'));
+    const auto = automatic && deal(nextPack, { format: automatic.format });
+    if (auto && !auto.deck.length) throw new Error('В этом наборе нет вопросов, которые игра может проверить сама.');
     if (previousRoom) await retire(previousRoom);
+    pack = nextPack;
     room = token();
     tvRoom = token();
     game = createGame(automatic ? 'buzz' : stored('vne-ocheredi-mode'));
     if (Object.hasOwn(paces, stored('vne-ocheredi-pace') ?? '')) game.pace = Number(stored('vne-ocheredi-pace'));
     if (automatic) {
-      game.auto = deal(pack);
+      game.auto = auto;
       game.pace = 15;
+      remember('vne-ocheredi-auto-pack', automatic.id);
     }
     correctFinal.clear();
     await storeDraftNow();
@@ -1058,7 +1130,12 @@ function chooseOnDevice(choice) {
 async function hostButton(button) {
   const { action: type, i, j, id, verdict, path } = button.dataset;
   try {
-    if (type === 'launch' || type === 'auto') return await launch(type === 'auto');
+    if (type === 'launch') return await launch();
+    if (type === 'auto' && screen === 'home' && !document.querySelector('.auto-setup')) {
+      const settings = await askAutoPack(id);
+      if (settings) await launch(settings);
+      return;
+    }
     if (type === 'choose-pack') {
       chosenPack = id;
       remember('vne-ocheredi-pack', id);
@@ -1207,6 +1284,13 @@ function initHost() {
     lastTap = tap;
     hostButton(button);
   });
+  app.addEventListener('submit', event => {
+    if (!event.target.matches('.auto-answer-form')) return;
+    event.preventDefault();
+    if (game?.auto && !game.paused && game.phase === 'question') {
+      chooseOnDevice(new FormData(event.target).get('answer').trim());
+    }
+  });
   app.addEventListener('input', event => {
     const { field, correct } = event.target.dataset;
     if (field) {
@@ -1291,8 +1375,7 @@ function initHost() {
     if (stray) homeNote = 'Пульт этой игры остался в том браузере, где её создали. Вернитесь к нему или начните новую игру здесь.';
     renderHome();
   })();
-  fetch('./packs/index.json').then(response => response.json()).then(list => {
-    library = list.filter(item => /^[a-z0-9-]{1,24}$/.test(item?.id) && typeof item.title === 'string' && Array.isArray(item.themes));
+  loadLibrary().then(() => {
     if (screen === 'home' && app.querySelector('.pack-library')) renderHome();
     if (screen === 'room' && game?.phase === 'results') renderHost();
   }).catch(() => {});
@@ -1414,8 +1497,9 @@ function initPlayer() {
         previous.querySelector('[data-votes]').textContent = `Ответили ${state.auto.submitted.length} из ${state.players.length}`;
         return;
       }
+      const typed = previous?.dataset.number === String(state.auto.number) ? previous.querySelector('.auto-answer-form input')?.value : '';
       app.innerHTML = `<div class="player-seat"><strong>${escape(me.name)}</strong><span>${me.score} очков</span></div>` +
-        autoPanel(state.auto, state, state.phase, state.paused, state.players.length, me.id, choice, active);
+        autoPanel(state.auto, state, state.phase, state.paused, state.players.length, me.id, choice, active, typed);
       app.querySelector('.auto-card').dataset.status = status;
       if (state.phase === 'question' && previous?.dataset.number !== String(state.auto.number)) scrollTo(0, 0);
       showTimer(state.timer, state.paused);
@@ -1475,7 +1559,7 @@ function initPlayer() {
       const turn = state.players.find(person => person.id === (state.chooser || state.turn));
       const turns = state.mode === 'turns';
       const copy = {
-        lobby: ['Ты в игре', state.auto ? `12 вопросов, по ${state.auto.seconds} с на каждый. Выбирай один из четырёх вариантов.` : 'Ведущий скоро начнёт.'],
+        lobby: ['Ты в игре', state.auto ? `${state.title}. ${questionLabel(state.auto.total)}, обычно по ${state.auto.seconds} с на ответ.` : 'Ведущий скоро начнёт.'],
         board: turn ? [turn.id === me.id ? 'Твой ход' : `${turns ? 'Ход' : 'Выбирает'}: ${turn.name}`,
           turn.id === me.id ? (turns ? 'Выбери вопрос вслух и отвечай первым.' : 'Выбери вопрос вслух.') : 'Следи за табло.'] :
           ['Выбирают вопрос', 'Следи за табло.'],
@@ -1571,6 +1655,13 @@ function initPlayer() {
 
   connection = connectRoom(room, receive, active => { setNetwork(active); ping(); });
   setNetwork(currentNetwork);
+  function submitChoice(choice) {
+    if (!player || !state?.auto || state.paused || state.phase !== 'question' || pending ||
+        state.auto.submitted.includes(player.id)) return;
+    selected = { choice, ticket: state.ticket, id: player.id };
+    remember(choiceKey, selected);
+    reliable({ type: 'choose', choice });
+  }
   // A touch counts the moment the finger lands; a click event arrives only after it lifts.
   app.addEventListener('pointerdown', event => {
     if (event.target.closest('.buzzer')) press();
@@ -1578,13 +1669,7 @@ function initPlayer() {
   app.addEventListener('click', event => {
     const type = event.target.closest('[data-action]')?.dataset.action;
     if (type === 'buzz' && event.detail === 0) press();
-    if (type === 'choose' && state?.auto && !state.paused && state.phase === 'question' && !pending &&
-        !state.auto.submitted.includes(player.id)) {
-      const choice = Number(event.target.closest('[data-action]').dataset.choice);
-      selected = { choice, ticket: state.ticket, id: player.id };
-      remember(choiceKey, selected);
-      reliable({ type: 'choose', choice });
-    }
+    if (type === 'choose') submitChoice(Number(event.target.closest('[data-action]').dataset.choice));
     if (type === 'strike') reliable({ type: 'strike', topic: Number(event.target.closest('[data-action]').dataset.topic) });
     if (type === 'change-name') {
       player = null;
@@ -1606,6 +1691,9 @@ function initPlayer() {
       attempted = Date.now();
       renderPlayer();
       ping();
+    } else if (event.target.matches('.auto-answer-form')) {
+      const answer = data.get('answer')?.trim();
+      if (answer && /[\p{L}\p{N}]/u.test(answer)) submitChoice(answer);
     } else if (event.target.id === 'final-form') {
       const answer = data.get('answer').trim();
       const wager = Number(data.get('wager'));

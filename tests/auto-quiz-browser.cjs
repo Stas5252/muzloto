@@ -25,6 +25,9 @@ const button = (page, name) => page.getByRole('button', { name, exact: true });
     const host = await open(site);
     await host.locator('.auto-entry').waitFor();
     await host.locator('.auto-entry').click();
+    const setup = host.getByRole('dialog', { name: 'Без ведущего' });
+    await setup.locator('select[name=pack]').selectOption('quick');
+    await button(setup, 'Создать комнату').click();
     await host.locator('.auto-lobby').waitFor();
     await button(host, 'Я тоже играю').click();
     await host.locator('dialog input').fill('Стас');
@@ -53,7 +56,7 @@ const button = (page, name) => page.getByRole('button', { name, exact: true });
       const correct = await host.evaluate(async (id) => {
         const { read } = await import('./storage.mjs');
         const state = await read('live');
-        const { findQuestion } = await import('./game.mjs?v=23');
+        const { findQuestion } = await import('./game.mjs?v=24');
         return findQuestion(await read('live-pack-' + state.room), id).answer;
       }, card.id);
       const pick = card.choices.indexOf(correct);
@@ -120,6 +123,23 @@ const button = (page, name) => page.getByRole('button', { name, exact: true });
     );
     assert.deepEqual(errors, []);
     console.log('PASS 12 questions, offline, timeout, pause/reload, scoring and rematch');
+
+    // The setup must store the library pack and the selected length, not deal the warm-up.
+    const libraryHost = await open(site);
+    await libraryHost.getByRole('radio', { name: /Dota 2 и видеоигры/ }).click();
+    await button(libraryHost, 'Играть без ведущего').click();
+    const librarySetup = libraryHost.getByRole('dialog', { name: 'Без ведущего' });
+    const packSelect = librarySetup.locator('select[name=pack]');
+    await packSelect.locator('option[value=dota]').waitFor({ state: 'attached' });
+    assert.equal(await packSelect.inputValue(), 'dota');
+    await librarySetup.locator('select[name=length]').selectOption('full');
+    await button(librarySetup, 'Создать комнату').click();
+    await libraryHost.locator('.auto-lobby').getByRole('heading', { name: 'Dota 2 и видеоигры' }).waitFor();
+    const libraryGame = await libraryHost.evaluate(async () => (await (await import('./storage.mjs')).read('live')).game.auto);
+    assert.equal(libraryGame.format, 'full');
+    assert.equal(libraryGame.deck.length, 73);
+    assert.deepEqual(errors, []);
+    console.log('PASS full library pack selected from the home screen');
   } finally {
     await browser.close();
   }
