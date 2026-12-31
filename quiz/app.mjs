@@ -1,9 +1,10 @@
-import { autoPaces, autoView, deal, maxTypedAnswer, quickPack, revealSeconds, validAuto } from './auto.mjs?v=4';
+import { createPresenter, presenterLine, speechBudget } from './presenter.mjs?v=1';
+import { autoPaces, autoView, deal, maxTypedAnswer, quickPack, revealSeconds, validAuto } from './auto.mjs?v=5';
 import { demoPack, validPack, restoreDraft, createGame, restoreGame, command, publicState, kinds, points,
   standings, activeRound, roundIndex, roundQuestions, remainingQuestions, activeFinal, settle, modes, turnPlayer,
-  chooser, awaitingHandoff, finalTopics, remover, paces, pace, answerTime, currentQuestion, packSound } from './game.mjs?v=26';
+  chooser, awaitingHandoff, finalTopics, remover, paces, pace, answerTime, currentQuestion, packSound } from './game.mjs?v=27';
 import { connectRoom, token, validRoom } from './relay.mjs?v=3';
-import { screenState, validScreenState, photoChunkSize, photoBatchSize, screenPhotoChunk, validScreenPhoto } from './screen.mjs?v=11';
+import { screenState, validScreenState, photoChunkSize, photoBatchSize, screenPhotoChunk, validScreenPhoto } from './screen.mjs?v=12';
 import { read, write, update, photoData } from './storage.mjs?v=3';
 import { listenForHost, pairHost, askPin, validPin, waitingUrl } from '../tv-pair.mjs?v=1';
 
@@ -561,7 +562,14 @@ function autoLobby() {
       <p class="eyebrow">Без ведущего · ${questionLabel(game.auto.deck.length)}</p><h1>${escape(pack.title)}</h1>
       <p>${game.auto.style === 'race' ? 'Случайный игрок выбирает тему. Слушайте вопрос, после сигнала жмите кнопку. Отвечает самый быстрый! При ошибке снимаются очки и право ответа переходит дальше. В финале — ставки.' : 'Выбирайте вариант или вводите ответ с телефона. Игра сама покажет решение и начислит очки.'}</p>
       <p class="muted">Игра проверяет ответы и начисляет очки автоматически.</p>
-      ${game.auto.style !== 'race' ? action('race-enable', 'Кто быстрее · автоматический ведущий', '', 'primary') : ''}<h2>Время на вопрос</h2>
+      ${game.auto.style !== 'race' ? action('race-enable', 'Кто быстрее · автоматический ведущий', '', 'primary') : `<h2>Голос ведущего</h2><div class="actions">
+        ${action('voice-target','С этого устройства','data-id="host" aria-pressed="'+(game.auto.voiceTarget!=='tv')+'"',game.auto.voiceTarget!=='tv'?'primary':'')}
+        ${action('voice-target','На телевизоре','data-id="tv" aria-pressed="'+(game.auto.voiceTarget==='tv')+'"',game.auto.voiceTarget==='tv'?'primary':'')}
+        ${action('voice-test','Проверить голос на пульте')}</div><p class="muted">${Date.now()-tvVoiceReady<10000?'Звук ТВ готов.':'Для голоса на ТВ откройте экран и нажмите «Включить звук». Если связи нет, ведущий прозвучит на этом устройстве.'}</p>`}
+      ${game.auto.style==='race'?`<h2>Формат ответа</h2><div class="actions">
+        ${action('answer-style','Свободный ответ','data-id="open" aria-pressed="'+(game.auto.answerStyle==='open')+'"',game.auto.answerStyle==='open'?'primary':'')}
+        ${action('answer-style','С вариантами','data-id="options" aria-pressed="'+(game.auto.answerStyle!=='open')+'"',game.auto.answerStyle!=='open'?'primary':'')}</div>`:''}
+      <h2>Время на вопрос</h2>
       <div class="actions" role="group" aria-label="Время на вопрос">${autoPaces.map(seconds =>
         action('pace', seconds + ' с', `data-seconds="${seconds}" aria-pressed="${game.pace === seconds}"`, game.pace === seconds ? 'primary' : '')).join('')}</div>
       <h2>Игроки <span class="count">${count}/12</span></h2>
@@ -577,32 +585,48 @@ function autoLobby() {
   </div>`;
 }
 
+function dictationButton() {
+  return window.SpeechRecognition||window.webkitSpeechRecognition ? action('dictate','🎙️ Ответ голосом','','quiet') : '';
+}
+function dictate(button){
+  const field=button.closest('form')?.querySelector('[name="answer"]');
+  const Speech=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!field||!Speech)return;
+  try{
+    const recognition=new Speech();recognition.lang='ru-RU';recognition.interimResults=false;recognition.maxAlternatives=1;
+    button.disabled=true;button.textContent='Говорите…';
+    recognition.onresult=e=>{if(field.isConnected){field.value=e.results[0][0].transcript;field.focus();}};
+    recognition.onend=()=>{if(button.isConnected){button.disabled=false;button.textContent='🎙️ Ответ голосом';}};
+    recognition.onerror=()=>message('Не удалось распознать речь. Можно ввести ответ вручную.');
+    recognition.start();
+  }catch{message('Не удалось включить микрофон. Введите ответ вручную.');}
+}
 function racePanel(view, question, phase, paused, id, pending = false) {
   const name = escape(view.name), answering = escape(view.answeringName);
   const own = Boolean(id && id === view.answering);
   const canPick = !paused && id === view.chooser && !pending;
-  const timer = '<b data-seconds-left></b>';
+  const timer = ['read','retry'].includes(view.stage) ? '' : '<b data-seconds-left></b>';
+  const caption = view.presenter?.text ? `<p class="presenter-caption" role="status" aria-live="polite">🎙️ ${escape(view.presenter.text)}</p>` : '';
   if (phase === 'board') return `<section class="panel auto-card"><p class="eyebrow">Выбор темы · раунд ${view.round}</p><h1>${canPick ? 'Твой ход!' : name + ' выбирает тему'}</h1>
     <p class="intro">${canPick ? 'Выбери тему и стоимость вопроса.' : 'Ждём выбор игрока. Если время выйдет, тема выберется сама.'}</p>
     <div class="board">${[...new Set(view.topics.map(t=>t.title))].map(title=>`<section class="topic"><h2>${escape(title)}</h2><div class="values">${view.topics.filter(t=>t.title===title).sort((a,b)=>a.value-b.value).map(t=>canPick ? action('race-topic',t.final?'Финал':String(t.value),`data-id="${escape(t.id)}" aria-label="${escape(title)} · ${t.value}"`,'value') : `<span class="value">${t.final?'Финал':t.value}</span>`).join('')}</div></section>`).join('')}</div>
-    <div class="auto-status"><strong>${paused ? 'Пауза' : 'Выбор темы'}</strong>${timer}</div></section>`;
+    ${caption}<div class="auto-status"><strong>${paused ? 'Пауза' : 'Выбор темы'}</strong>${timer}</div></section>`;
   if (!question) return '';
   const reveal = phase === 'reveal';
   const picture = reveal && question.answerImage || question.image;
   const canBuzz = Boolean(id && view.opened && !view.buzzed.includes(id) && !paused && !pending);
-  const status = paused ? 'Пауза' : reveal ? 'Правильный ответ' : view.stage === 'read' ? 'Слушаем вопрос…' : view.stage === 'final' ? (view.submitted.includes(id) ? 'Ставка принята' : 'Финал: сделайте ставки и ответьте') :
+  const status = paused ? 'Пауза' : reveal ? 'Правильный ответ' : view.stage === 'read' ? 'Слушаем вопрос…' : view.stage === 'retry' ? 'Сейчас можно будет ответить снова…' : view.stage === 'final' ? (view.submitted.includes(id) ? 'Ставка принята' : 'Финал: сделайте ставки и ответьте') :
     view.answering ? (own ? 'Твой ответ!' : 'Отвечает ' + answering) : view.racing ? 'Фиксируем первое нажатие…' : 'Жмите кнопку!';
   return `<section class="panel auto-card${picture ? ' with-photo' : ''}" data-number="${view.number}" data-phase="${phase}">
     <div class="auto-meta"><span>${view.number} / ${view.total} · ${escape(question.category)}</span><strong>${view.finalBet ? 'Финал со ставками' : 'Раунд ' + view.round + ' · ' + view.value + ' очков'}</strong></div>
     <div class="auto-body">${picture ? `<img class="auto-photo" src="${escape(picture)}" alt="Фото к вопросу">` : ''}
       <div class="auto-copy"><h1>${escape(question.prompt)}</h1>
       ${reveal ? `<div class="auto-fact"><strong>${escape(question.answer)}</strong>${view.explanation ? '<p>' + escape(view.explanation) + '</p>' : ''}${id && view.gains?.[id] ? '<p>' + (view.gains[id]>0?'+':'') + view.gains[id] + ' очков</p>' : ''}</div>` :
-      view.stage === 'final' ? (id && !view.submitted.includes(id) ? `<form class="auto-answer-form"><label>Ответ<input name="answer" required maxlength="${maxTypedAnswer}" placeholder="Твой ответ" autocomplete="off"></label><label>Ставка (до ${view.maxWagers[id]})<input name="wager" type="number" min="0" max="${view.maxWagers[id]}" value="0" required></label><button class="button primary" ${paused || pending ? 'disabled' : ''}>Зафиксировать</button></form>` : `<p>Ответили ${view.submitted.length} человек</p>`) :
+      view.stage === 'final' ? (id && !view.submitted.includes(id) ? `<form class="auto-answer-form"><label>Ответ<input name="answer" required maxlength="${maxTypedAnswer}" placeholder="Твой ответ" autocomplete="off"></label>${dictationButton()}<label>Ставка (до ${view.maxWagers[id]})<input name="wager" type="number" min="0" max="${view.maxWagers[id]}" value="0" required></label><button class="button primary" ${paused || pending ? 'disabled' : ''}>Зафиксировать</button></form>` : `<p>Ответили ${view.submitted.length} человек</p>`) :
       own && !paused ? (view.choices.length ? `<div class="auto-options">${view.choices.map((c,i) => action('choose', escape(c), 'data-choice="' + i + '" ' + (pending ? 'disabled' : ''), 'primary')).join('')}</div>` :
-        `<form class="auto-answer-form"><input name="answer" required maxlength="${maxTypedAnswer}" placeholder="Твой ответ" autocomplete="off" ${pending ? 'disabled' : ''}><button class="button primary" ${pending ? 'disabled' : ''}>Ответить</button></form>`) :
+        `<form class="auto-answer-form"><input name="answer" required maxlength="${maxTypedAnswer}" placeholder="Твой ответ" autocomplete="off" ${pending ? 'disabled' : ''}>${dictationButton()}<button class="button primary" ${pending ? 'disabled' : ''}>Ответить</button></form>`) :
       id ? `<button class="buzzer compact" data-action="race-buzz" ${canBuzz ? '' : 'disabled'}><span>↯</span><strong>${canBuzz ? 'Ответить' : status}</strong></button>` : ''}
-      ${!reveal && packSound(question.audio) && id ? `<audio controls preload="none" src="${escape(question.audio)}"></audio>` : ''}
-      </div></div><div class="auto-status"><strong role="status">${status}</strong>${timer}</div></section>`;
+      </div></div>${caption}<div class="auto-status"><strong role="status">${status}</strong>${timer}</div></section>`;
 }
 function autoPanel(view, question, phase, paused, people, id, selected, sending = false, typed = '') {
   if (view.style === 'race') return racePanel(view,question,phase,paused,id,sending);
@@ -757,7 +781,7 @@ function renderHost() {
       <div class="dock">${next ? action('unveil', 'Открыть: ' + escape(game.players[next.id].name), '', 'primary') + action('unveil', 'Сразу итоги', 'data-all="true"', 'quiet') :
         action('unveil', 'Показать итоги', '', 'primary')}</div></aside></div>`;
   }
-  if (phase === 'results') content = resultsPanel(game, pack) + (game.auto ?
+  if (phase === 'results') content = resultsPanel(game, pack) + (game.auto?.style==='race'&&game.auto.presenter?.text ? `<p class="presenter-caption">🎙️ ${escape(game.auto.presenter.text)}</p>` : '') + (game.auto ?
     `<section class="panel again"><h2>Ещё одна партия?</h2><p>Все остаются в комнате. Счёт начнётся с нуля.</p>
     <div class="actions">${action('again', 'Сыграть ещё', '', 'primary')}${action('close', 'Закончить вечер', '', 'quiet')}</div></section>` : againPanel());
   const heard = app.querySelector('.host-sound audio');
@@ -772,7 +796,7 @@ function renderHost() {
     ${game.paused ? '<p class="paused-note" role="status">Пауза. Кнопки игроков и таймер остановлены.</p>' : ''}
     ${game.auto ? '' : roundRail(pack, game)}${content}${!['lobby', 'results'].includes(phase) ? `<section class="panel score-panel"><h2>Счёт</h2>${scoreList(standings(game), !game.auto && !['final', 'showdown'].includes(phase))}</section>` : ''}`;
   document.body.classList.toggle('docked', Boolean(app.querySelector('.dock')));
-  showTimer(timerView(), game.paused);
+  showTimer(timerView(), game.paused,game.auto?.style==='race'&&game.auto.presenter?.target==='host'&&['buzz','answer','final'].includes(game.auto.presenter?.stage));
   if (game.auto) showSeconds();
   if (freshCard) scrollTo(0, 0);
   // A redraw for a buzz or a hint must not cut off the track the host is listening to.
@@ -826,7 +850,7 @@ function presentation(session, source, question, invite = '', show = {}) {
   else if (session.phase === 'themes') content = themesPanel(source.themes, name(session.remover), false);
   else if (session.phase === 'final') content = finalPanel(source.final, 'Ответьте на телефоне.');
   else if (session.phase === 'showdown') content = showdownPanel(session, source.final, session.stakes);
-  else content = resultsPanel(session, source);
+  else content = resultsPanel(session, source) + (session.auto?.style==='race'&&session.auto.presenter?.text ? `<p class="presenter-caption">🎙️ ${escape(session.auto.presenter.text)}</p>` : '');
   return `${roundRail(source, session)}${content}${session.phase !== 'lobby' && session.phase !== 'results' ? playerCards(session, show.flash) : ''}${
     session.paused ? '<div class="pause-veil" role="status"><strong>Пауза</strong></div>' : ''}`;
 }
@@ -834,20 +858,48 @@ function presentation(session, source, question, invite = '', show = {}) {
 // The clocks belong to the host: «buzz» runs while the buttons are open, «answer» while somebody answers.
 let clock = null;
 let clockTimer;
-function narrateRace(stage, question) {
-  if (!window.speechSynthesis || game.paused) return;
-  const name = game.players[game.chooser]?.name || '';
-  const answerer = game.players[game.answering]?.name || '';
-  const copy = {pick: name + ', выбирай тему и стоимость вопроса!', read: (question?.category ? 'Тема: ' + question.category + '. ' : '') + (question?.prompt || 'Слушайте вопрос.'), buzz: 'Внимание, кнопки открыты!', answer: answerer + ', ты первый! Твой ответ.', final: 'Финал! Сделайте ставки и напишите ответ. У вас сорок пять секунд.', reveal: (()=>{const winner=Object.entries(game.auto.gains).find(([,v])=>v>0);return (winner ? game.players[winner[0]]?.name + ', верно! Плюс ' + winner[1] + ' очков. ' : 'Правильный ответ: ') + (question?.answer || '')})()}[stage];
+const hostPresenter = createPresenter();
+let tvVoiceReady = 0, voiceFallback, voiceStarted = false, finishCue = '';
+function voiceDone(id, ok) {
+  const cue = game?.auto?.presenter;
+  if (!cue || cue.id !== id || cue.done) return;
+  if (!ok) {
+    if (cue.target === 'tv') return fallbackVoice(id);
+    return; // Visible captions and a safe deadline still carry the game.
+  }
+  cue.done = true;
+  clearTimeout(voiceFallback);
+  if (!clock || game.paused || cue.key !== clock.key) return;
+  const seconds = {read:.75,retry:.7,reveal:3,pick:20,answer:answerTime,final:45}[cue.stage];
+  if (seconds !== undefined) {
+    clock.until = Math.min(clock.until,Date.now()+seconds*1000);
+    game.revision++;
+    syncHost(true);
+  }
+}
+function fallbackVoice(id) {
+  const cue=game?.auto?.presenter;
+  if(!cue || cue.id!==id || cue.done || cue.target!=='tv' || game.paused)return;
+  cue.target='host'; clearTimeout(voiceFallback); game.revision++; syncHost(true);
+  hostPresenter.say(cue.text,cue.track,ok=>voiceDone(id,ok));
+}
+function narrateRace(stage, question, key) {
+  if (game.paused) return;
+  const copy = presenterLine(stage,game,pack,question);
   if (!copy) return;
-  try {
-    speechSynthesis.cancel();
-    const voice = new SpeechSynthesisUtterance(copy);
-    voice.lang = 'ru-RU'; voice.rate = 1.04;
-    const russian = speechSynthesis.getVoices().find(v => v.lang.startsWith('ru'));
-    if (russian) voice.voice = russian;
-    speechSynthesis.speak(voice);
-  } catch {}
+  clearTimeout(voiceFallback);
+  const target = game.auto.voiceTarget==='tv' && Date.now()-tvVoiceReady<10000 ? 'tv' : 'host';
+  const track = stage==='read' ? question?.audio || '' : stage==='reveal' ? question?.answerAudio || '' : '';
+  const cue = { id:key+':'+game.revision, key, stage, text:copy, track, target, done:false };
+  game.auto.presenter=cue; voiceStarted=false; hostPresenter.cancel();
+  if (target==='tv') voiceFallback=setTimeout(()=>{if(!voiceStarted)fallbackVoice(cue.id);},3500);
+  else {
+    if(stage==='buzz')playSignal();
+    if(stage==='answer')playCue('buzz');
+    if(stage==='reveal')playCue(Object.values(game.auto.gains).some(v=>v>0)?'right':'silent');
+    if(stage==='results')playCue('results');
+    hostPresenter.say(copy,track,ok=>voiceDone(cue.id,ok));
+  }
 }
 function timerView() {
   return clock && { kind: clock.kind, total: clock.total,
@@ -859,26 +911,32 @@ function armClock() {
   // The answer clock starts for whoever pressed the button or answers after a miss: they have heard the question already.
   const race = game.auto?.style === 'race';
   const stage = race ? (game.phase === 'board' ? 'pick' : game.phase === 'reveal' ? 'reveal' :
-    game.phase === 'question' ? (game.auto.stage === 'read' ? 'read' : game.auto.stage === 'final' ? 'final' : game.answering ? 'answer' : game.race.length ? '' : 'buzz') : '') : '';
+    game.phase === 'question' ? (game.auto.stage === 'read' ? 'read' : game.auto.stage === 'retry' ? 'retry' : game.auto.stage === 'final' ? 'final' : game.answering ? 'answer' : game.race.length ? '' : 'buzz') : '') : '';
   const kind = race ? (stage ? (['answer','reveal'].includes(stage) ? 'answer' : 'buzz') : '') :
     game.auto ? (game.phase === 'question' ? 'buzz' : game.phase === 'reveal' ? 'answer' : '') :
     !seconds || game.phase !== 'question' ? '' : game.answering ? (game.opened || game.buzzed.length > 1 ? 'answer' : '') :
     game.opened && !game.race?.length ? 'buzz' : '';
   // A player who joins the queue must not restart the clock of the one who is answering.
   const key = kind && [kind, game.ticket, stage, game.answering || (race ? '' : game.buzzed.length)].join(':');
-  if (!kind) clock = null;
-  else if (clock?.key !== key) {
+  if (!kind) {
+    clock = null;
+    if(race && game.phase==='results' && finishCue!==game.ticket){finishCue=game.ticket;narrateRace('results',null,'results:'+game.ticket);}
+    else if(race && game.phase!=='results'){hostPresenter.cancel(); clearTimeout(voiceFallback); game.auto.presenter=null;}
+  }
+  else if (clock?.key !== key || (race && !game.auto.presenter && stage)) {
     const audio = game.auto && currentQuestion(pack, game)?.audio;
     const q = currentQuestion(pack,game);
-    const total = (race ? ({ pick: 20, read: audio ? 25 : Math.max(4, Math.min(35, Math.ceil(((q?.prompt.length || 0)+(q?.category.length || 0))/11)+3)), buzz: seconds, answer: answerTime, final: 45, reveal: revealSeconds })[stage] :
-      kind === 'buzz' ? (audio ? Math.max(30, seconds) : seconds) : game.auto ? revealSeconds : answerTime) * 1000;
+    const speech = race ? speechBudget(presenterLine(stage,game,pack,q),stage==='read'?q?.audio:stage==='reveal'?q?.answerAudio:'') : 0;
+    const total = race ? Math.min(120000,({pick:20000+Math.min(speech,40000),read:speech,retry:speech,buzz:seconds*1000,answer:answerTime*1000+Math.min(speech,8000),final:45000+Math.min(speech,12000),reveal:speech+3000})[stage]) :
+      (kind === 'buzz' ? (audio ? Math.max(30, seconds) : seconds) : game.auto ? revealSeconds : answerTime) * 1000;
     clock = { key, kind, total, until: Date.now() + total };
-    if (race) { narrateRace(stage, q); if(stage === 'buzz') playSignal(); }
+    if (race) narrateRace(stage, q, key);
   }
-  if (clock && game.paused && clock.left === undefined) { clock.left = Math.max(0, clock.until - Date.now()); if (race) window.speechSynthesis?.cancel(); }
+  if (clock && game.paused && clock.left === undefined) { clock.left = Math.max(0, clock.until - Date.now()); if (race) {hostPresenter.cancel();clearTimeout(voiceFallback);} }
   if (clock && !game.paused && clock.left !== undefined) {
     clock.until = Date.now() + clock.left;
     delete clock.left;
+    if (race && ['read','retry','reveal'].includes(stage)) { const q=currentQuestion(pack,game); clock.until=Date.now()+Math.max(clock.total,1000); narrateRace(stage,q,key); }
   }
   clearTimeout(clockTimer);
   if (game.auto && clock && !game.paused) {
@@ -1024,6 +1082,13 @@ function startHost() {
     if (frame.event === 'request' && Date.now() - lastScreenReply > 120) {
       lastScreenReply = Date.now();
       sendScreen();
+    } else if(frame.event==='voice-ready') {
+      const was=Date.now()-tvVoiceReady<10000;tvVoiceReady=Date.now();
+      if(!was && game.phase==='lobby' && game.auto?.style==='race')renderHost();
+    } else if(frame.event==='voice-started' && game.auto?.presenter?.id===frame.id && game.auto.presenter.target==='tv') {
+      voiceStarted=true;clearTimeout(voiceFallback);
+    } else if(frame.event==='voice-done' && game.auto?.presenter?.target==='tv') {
+      voiceDone(frame.id,frame.ok===true);
     } else if (frame.event === 'photo-request' && frame.id === game.current &&
         ['question', 'reveal'].includes(game.phase) && Array.isArray(frame.indexes) &&
         frame.indexes.length <= photoBatchSize && Date.now() - lastPhotoReply > 120) {
@@ -1264,6 +1329,14 @@ async function hostButton(button) {
       const auto = deal(pack,{format:'full',style:'race',seat:game.auto?.seat || null});
       if (!auto.deck.length) return message('Нет вопросов с готовыми ответами.');
       game.auto = auto; game.mode = 'buzz'; game.pace = 15; game.revision++; syncHost(true); return;
+    }
+    if(type==='dictate')return dictate(button);
+    if(game.auto?.style==='race' && game.phase==='lobby' && type==='answer-style'){game.auto.answerStyle=id==='open'?'open':'options';game.revision++;syncHost(true);return;}
+    if(game.auto?.style==='race' && game.phase==='lobby' && type==='voice-target'){
+      game.auto.voiceTarget=id==='tv'?'tv':'host';game.revision++;syncHost(true);return;
+    }
+    if(game.auto?.style==='race' && game.phase==='lobby' && type==='voice-test'){
+      unlockSound();hostPresenter.say('Всем привет, друзья! Сегодня я ваш ведущий. Готовы? Тогда начинаем!', '',ok=>{if(!ok)message('На этом устройстве не удалось запустить русский голос.');});return;
     }
     if (game.auto && type === 'sit') return askSeat();
     if (game.auto?.style === 'race' && ['race-topic','race-buzz'].includes(type)) {
@@ -1555,7 +1628,7 @@ function initPlayer() {
     if (state.auto?.style === 'race' && ['board','question','reveal'].includes(state.phase)) {
       const prior = app.querySelector('.auto-answer-form input');
       const value = prior?.value;
-      const signature = [state.ticket,state.phase,state.auto.stage,state.auto.answering,state.auto.opened,state.auto.buzzed.join(','),state.paused,pending?.type,me.score].join('|');
+      const signature = [state.ticket,state.phase,state.auto.stage,state.auto.answering,state.auto.opened,state.auto.buzzed.join(','),state.auto.submitted.join(','),state.auto.presenter?.id,state.paused,pending?.type,me.score].join('|');
       if (app.querySelector('.auto-card')?.dataset.signature !== signature) {
         app.innerHTML = `<div class="player-seat"><strong>${escape(me.name)}</strong><span>${me.score} очков</span></div>` +
           racePanel(state.auto,state,state.phase,state.paused,me.id,Boolean(pending));
@@ -1752,6 +1825,7 @@ function initPlayer() {
     if (type === 'buzz' && event.detail === 0) press();
     if (type === 'race-buzz' && event.detail === 0 && state?.auto?.opened && !state.paused && !pending && !state.auto.buzzed.includes(player?.id))
       reliable({type:'buzz',ms:Math.max(0,Math.round(performance.now()-litAt))});
+    if (type === 'dictate') return dictate(event.target.closest('[data-action]'));
     if (type === 'race-topic' && state?.auto?.chooser === player?.id && state.phase === 'board' && !state.paused)
       reliable({type:'topic',topic:event.target.closest('[data-action]').dataset.id});
     if (type === 'choose') submitChoice(Number(event.target.closest('[data-action]').dataset.choice));
@@ -1815,6 +1889,7 @@ function initTv() {
   let tv;
   let playing = '';
   const speaker = new Audio();
+  const tvPresenter=createPresenter();let readyVoice=false, activeVoice='', finishedVoice='';
   const unlock = document.createElement('button');
   unlock.className = 'button primary sound-unlock';
   unlock.type = 'button';
@@ -1822,6 +1897,8 @@ function initTv() {
   unlock.hidden = true;
   unlock.addEventListener('click', () => {
     unlockSound();
+    readyVoice=true;tv?.send({type:'screen',event:'voice-ready'});
+    if (snapshot?.session.auto?.style==='race') {unlock.hidden=true; tune();return;}
     if (playing && !hold) startTrack(); else unlock.hidden = true;
   });
   document.body.append(unlock);
@@ -1850,15 +1927,16 @@ function initTv() {
   function stage(before, now) {
     const was = before?.session;
     const is = now.session;
+    const cue = name => { if(is.auto?.style!=='race'||is.auto?.presenter?.target==='tv')playCue(name); };
     const entered = phase => is.phase === phase && was?.phase !== phase;
     clearTimeout(holdTimer);
     hold = null;
     if (is.auto?.style !== 'race' && was?.phase === 'board' && is.phase === 'question' && before.source.rounds[is.roundIndex]?.categories.length) {
       keep({ snapshot: before, picked: now.question.id }, 900);
-      playCue('pick');
+      cue('pick');
     } else if (is.auto?.style !== 'race' && is.phase === 'board' && ['lobby', 'intermission'].includes(was?.phase)) {
       keep({ snapshot: now, splash: true }, 1500 + 400 * now.source.rounds[is.roundIndex].categories.length);
-      playCue('round');
+      cue('round');
     }
     if (!was) return;
     const changes = Object.entries(is.players).map(([id, player]) => [id, player.score - (was.players[id]?.score ?? player.score)])
@@ -1867,18 +1945,30 @@ function initTv() {
       flash = Object.fromEntries(changes);
       clearTimeout(flashTimer);
       flashTimer = setTimeout(() => { flash = {}; render(); }, 2600);
-      playCue(changes.some(([, delta]) => delta > 0) ? 'right' : 'wrong');
-    } else if (entered('reveal')) playCue('silent');
-    if (is.handoff && !was.handoff) playCue('cat');
-    else if (entered('question') && now.question?.kind === 'modifier') playCue('modifier');
-    if (is.opened && !was.opened && !is.answering) playCue('open');
-    if (is.answering && is.answering !== was.answering && is.mode !== 'turns') playCue('buzz');
-    if (entered('themes') || (entered('final') && was.phase !== 'themes')) playCue('final');
-    if (entered('results')) playCue('results');
+      cue(changes.some(([, delta]) => delta > 0) ? 'right' : 'wrong');
+    } else if (entered('reveal')) cue('silent');
+    if (is.handoff && !was.handoff) cue('cat');
+    else if (entered('question') && now.question?.kind === 'modifier') cue('modifier');
+    if (is.opened && !was.opened && !is.answering) cue('open');
+    if (is.answering && is.answering !== was.answering && is.mode !== 'turns') cue('buzz');
+    if (entered('themes') || (entered('final') && was.phase !== 'themes')) cue('final');
+    if (entered('results')) cue('results');
   }
 
   function tune() {
     const { session, question, source } = snapshot;
+    if(session.auto?.style==='race'){
+      const cue=session.auto.presenter;
+      speaker.pause();playing='';
+      if(!readyVoice)unlock.hidden=false;
+      if(session.paused||!cue||cue.target!=='tv'){if(activeVoice)tvPresenter.cancel();activeVoice='';return;}
+      if(!readyVoice||cue.id===activeVoice||cue.id===finishedVoice||cue.done)return;
+      activeVoice=cue.id; tv?.send({type:'screen',event:'voice-started',id:cue.id});
+      tvPresenter.say(cue.text,packSound(cue.track)?cue.track:'',ok=>{
+        if(activeVoice!==cue.id)return;
+        finishedVoice=cue.id;tv?.send({type:'screen',event:'voice-done',id:cue.id,ok});
+      });return;
+    }
     // The sound waits for the blinking cell and for a «кот в мешке» to be handed over.
     if (hold) return;
     const track = session.handoff ? '' : session.phase === 'question' ? question?.audio : session.phase === 'reveal' ? question?.answerAudio :
@@ -1908,7 +1998,7 @@ function initTv() {
       }
       fit();
     }
-    showTimer(hold ? null : snapshot.session.timer, snapshot.session.paused, true);
+    showTimer(hold ? null : snapshot.session.timer, snapshot.session.paused, snapshot.session.auto?.style!=='race'||(snapshot.session.auto.presenter?.target==='tv'&&['buzz','answer','final'].includes(snapshot.session.auto.presenter?.stage)));
     if (snapshot.session.auto) showSeconds();
   }
   // A question of any length stays on one screen: its text shrinks until the page stops scrolling.
@@ -1932,7 +2022,7 @@ function initTv() {
       clearTimeout(flashTimer);
       showTimer(null);
       tv.close();
-      speaker.pause();
+      speaker.pause();tvPresenter.cancel();
       unlock.hidden = true;
       network.hidden = true;
       waiting('Комната закрыта.');
@@ -1978,6 +2068,7 @@ function initTv() {
 
   function request() {
     tv?.send({ type: 'screen', event: 'request' });
+    if(readyVoice)tv?.send({type:'screen',event:'voice-ready'});
     lastRequest = Date.now();
   }
 
