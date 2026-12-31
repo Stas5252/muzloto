@@ -1,4 +1,4 @@
-import { createPresenter, presenterLine, speechBudget } from './presenter.mjs?v=1';
+import { createPresenter, presenterLine, speechBudget } from './presenter.mjs?v=2';
 import { autoPaces, autoView, deal, maxTypedAnswer, quickPack, revealSeconds, validAuto } from './auto.mjs?v=5';
 import { demoPack, validPack, restoreDraft, createGame, restoreGame, command, publicState, kinds, points,
   standings, activeRound, roundIndex, roundQuestions, remainingQuestions, activeFinal, settle, modes, turnPlayer,
@@ -887,6 +887,7 @@ function narrateRace(stage, question, key) {
   if (game.paused) return;
   const copy = presenterLine(stage,game,pack,question);
   if (!copy) return;
+  if (['retry','answer','reveal'].includes(stage)&&game.auto.lastMiss)game.auto.lastMiss.announced=true;
   clearTimeout(voiceFallback);
   const target = game.auto.voiceTarget==='tv' && Date.now()-tvVoiceReady<10000 ? 'tv' : 'host';
   const track = stage==='read' ? question?.audio || '' : stage==='reveal' ? question?.answerAudio || '' : '';
