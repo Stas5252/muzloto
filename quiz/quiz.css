@@ -666,3 +666,10 @@ button.auto-option:enabled:active { background: #484051; }
   main:has(.auto-card) .room-bar { gap: 8px; margin-bottom: 10px; }
   main:has(.auto-card) .room-bar > div:first-child { display: none; }
 }
+
+/* Presenter captions — a quiet lower third that never competes with the question. */
+.presenter-caption { margin: 0; padding: 10px 14px; border-left: 3px solid var(--stage); color: var(--paper); background: var(--raised); border-radius: 6px; font-size: .92rem; line-height: 1.4; overflow-wrap: anywhere; }
+.tv .presenter-caption { font-size: clamp(.85rem,1.35vw,1.35rem); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.player .presenter-caption { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font-size:.8rem; }
+.auto-card:has(.presenter-caption) { grid-template-rows: auto minmax(0,1fr) auto auto; }
+@media (max-width:750px) { .presenter-caption {padding:8px 10px;} }
