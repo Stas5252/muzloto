@@ -133,8 +133,10 @@ export function deal(pack, previous = {}) {
   const used = new Set(played);
   const deck = format === 'quick' ? quickDeck(pack, used) : packDeck(pack, used, format === 'full');
   for (const card of deck) {
-    card.topic = card.final ? pack.finals[Number(card.id.slice(1))].topic :
-      pack.rounds[card.round].categories.find(c => c.questions.some(q => q.id === card.id))?.title || '';
+    const category = pack.rounds[card.round].categories.find(c => c.questions.some(q => q.id === card.id));
+    const q = category?.questions.find(q => q.id === card.id);
+    card.topic = card.final ? pack.finals[Number(card.id.slice(1))].topic : category?.title || '';
+    card.value = card.final ? 200 : (q?.value || 100) * (q?.kind === 'double' ? 2 : 1);
   }
   return { format, style, deck, used: [...used], index: -1, votes: {}, gains: {}, streaks: {}, seat };
 }
@@ -148,6 +150,7 @@ export function autoFinal(pack, id) {
 const correctChoice = (card, question) => card.correct ?? card.choices.indexOf(question.answer);
 
 export function autoPoints(auto, question) {
+  if (auto.style === 'race') return question.value * (question.kind === 'double' ? 2 : 1);
   if (!auto.format || auto.format === 'quick') return question.value;
   return auto.deck[auto.index]?.final ? 200 : 100;
 }
@@ -174,6 +177,15 @@ function reveal(game, question) {
   for (const [id, player] of Object.entries(game.players)) {
     const right = card.choices.length ? votes[id] === correct :
       typeof votes[id] === 'string' && accepted.includes(normalize(votes[id]));
+    if (game.auto.style === 'race') {
+      if (card.final) {
+        const wager = game.auto.wagers?.[id] || 0;
+        gains[id] = right ? wager : -wager;
+        player.score += gains[id];
+      } else if (right) { gains[id] = autoPoints(game.auto,question); player.score += gains[id]; }
+      else gains[id] ||= 0;
+      continue;
+    }
     streaks[id] = right ? (streaks[id] || 0) + 1 : 0;
     gains[id] = right ? autoPoints(game.auto, question) + (streaks[id] >= 3 ? 50 : 0) : 0;
     player.score += gains[id];
@@ -187,14 +199,14 @@ function raceTopics(auto) {
   if (!next) return [];
   const cards = auto.deck.slice(auto.index + 1).filter(c => c.round === next.round && !c.final);
   const items = cards.length ? cards : [next];
-  return items.filter((c,i) => items.findIndex(v => v.topic === c.topic) === i).map(c => ({ id: c.id, title: c.topic }));
+  return items.map(c => ({ id: c.id, title: c.topic, value: c.value || 100, final: Boolean(c.final) }));
 }
 function raceBoard(game) {
   const auto = game.auto;
   Object.assign(game, { current: null, opened: false, answering: null, race: [], queue: [], buzzed: [],
     ticket: String(game.revision + 1), phase: auto.index + 1 < auto.deck.length ? 'board' : 'results' });
   auto.stage = 'pick';
-  auto.votes = {}; auto.gains = {};
+  auto.votes = {}; auto.gains = {}; auto.wagers = {};
   if (game.phase === 'board') game.roundIndex = auto.deck[auto.index + 1].round;
 }
 function racePick(game, topic) {
@@ -230,7 +242,8 @@ function raceHost(game, pack, question, action) {
   if (game.phase === 'board') return racePick(game, shuffle(raceTopics(game.auto))[0]?.id);
   if (game.phase === 'reveal') { raceBoard(game); return true; }
   if (game.phase !== 'question') return false;
-  if (game.auto.stage === 'read') { game.auto.stage = 'buzz'; game.opened = true; game.ticket = String(game.revision + 1); return true; }
+  if (game.auto.stage === 'read') { game.auto.stage = game.auto.deck[game.auto.index]?.final ? 'final' : 'buzz'; game.opened = game.auto.stage === 'buzz'; game.ticket = String(game.revision + 1); return true; }
+  if (game.auto.stage === 'final') { reveal(game,question); return true; }
   if (game.answering) { raceMiss(game,question); return true; }
   if (game.race.length) return false;
   reveal(game,question); return true;
@@ -238,6 +251,15 @@ function raceHost(game, pack, question, action) {
 function racePlayer(game, question, action) {
   const auto = game.auto;
   if (game.phase === 'board') return action.type === 'topic' && action.id === game.chooser && racePick(game, action.topic);
+  if (game.phase === 'question' && auto.stage === 'final') {
+    if (action.type !== 'choose' || Object.hasOwn(auto.votes,action.id) || typeof action.choice !== 'string' ||
+      !normalize(action.choice) || action.choice.length > maxTypedAnswer || !Number.isInteger(action.wager) ||
+      action.wager < 0 || action.wager > Math.max(0,game.players[action.id].score)) return false;
+    auto.votes[action.id] = action.choice;
+    (auto.wagers ||= {})[action.id] = action.wager;
+    if (Object.keys(auto.votes).length === Object.keys(game.players).length) reveal(game,question);
+    return true;
+  }
   if (game.phase !== 'question' || auto.stage !== 'buzz') return false;
   if (action.type === 'buzz' && game.opened && !game.answering && !game.buzzed.includes(action.id)) {
     game.buzzed.push(action.id);
@@ -253,7 +275,12 @@ function racePlayer(game, question, action) {
     [...aliases(question.answer), ...(card.final ? finalAliases.get(question.answer) || [] : [])].map(normalize).includes(normalize(action.choice));
   if (correct) {
     game.chooser = action.id; reveal(game,question); game.answering = null; game.queue = []; game.race = [];
-  } else raceMiss(game,question);
+  } else {
+    const penalty = autoPoints(auto,question);
+    auto.gains[action.id] = -penalty;
+    game.players[action.id].score -= penalty;
+    raceMiss(game,question);
+  }
   return true;
 }
 export function autoHost(game, pack, question, action) {
@@ -309,7 +336,9 @@ export function autoView(game, question) {
     style: 'race', stage: game.phase === 'board' ? 'pick' : auto.stage, chooser: game.chooser,
     name: game.players[game.chooser]?.name || '', answering: game.answering, answeringName: game.players[game.answering]?.name || '',
     opened: game.opened && !game.answering, buzzed: [...game.buzzed], racing: Boolean(game.race.length),
-    topics: game.phase === 'board' ? raceTopics(auto) : []
+    topics: game.phase === 'board' ? raceTopics(auto) : [],
+    value: card?.value || question?.value || 100, finalBet: Boolean(card?.final),
+    maxWagers: Object.fromEntries(Object.entries(game.players).map(([id,p])=>[id,Math.max(0,p.score)]))
   });
   if (auto.style === 'race' && ['board','results'].includes(game.phase)) view.choices = [];
   if (game.phase === 'reveal') {
