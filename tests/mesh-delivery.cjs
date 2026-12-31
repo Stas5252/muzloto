@@ -176,12 +176,16 @@ channel.postMessage(earlier);
 advance();
 assert.equal(state.players[0].marksCount, 0, 'A delayed mark from the previous round is ignored');
 
+// Let any scheduled card/mark sync finish before timing a fresh claim.
+advance(1100);
 let bingoRequests = 0;
 let bingoReplies = 0;
 drop = msg => (msg.type === 'bingo' && ++bingoRequests === 1) || (msg.type === 'bingo:ack' && ++bingoReplies === 1);
 let bingo;
 player.comm.playerBingo({ marks: tracks.map(track => track.id) }, result => { bingo = result; });
-advance(3300);
+advance(200);
+assert.equal(state.state, 'finished', 'A lost bingo claim is retried before the regular one-second sync');
+advance(3100);
 assert.equal(bingo?.ok, true, 'Retry a lost bingo request and a lost success response');
 assert.equal(state.state, 'finished');
 assert.equal(JSON.parse(hostStorage.getItem('muzloto_db_stats')).history.length, 1, 'A retried win is recorded once');

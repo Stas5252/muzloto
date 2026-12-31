@@ -1,4 +1,5 @@
-import { activeRound, activeFinal, findQuestion, roundIndex, chooser, awaitingHandoff, finalTopics, remover, packImage, packSound, modes } from './game.mjs?v=22';
+import { autoView, validAuto } from './auto.mjs';
+import { activeRound, activeFinal, findQuestion, roundIndex, chooser, awaitingHandoff, finalTopics, remover, packImage, packSound, modes } from './game.mjs?v=23';
 import { bundledImages } from './starter.mjs?v=17';
 
 export const photoChunkSize = 16_000;
@@ -32,6 +33,7 @@ export function screenState(game, pack, invite = '', timer = null) {
     revision: game.revision,
     invite: game.phase === 'lobby' ? invite : '',
     session: {
+      auto: autoView(game, question),
       phase: game.phase, roundIndex: roundIndex(game), players: game.players, answering: game.answering,
       used: board ? game.used : [], showHint: game.showHint, opened: game.opened,
       verdicts, mode: game.mode || 'buzz', turn: chooser(game), handoff: awaitingHandoff(game, pack),
@@ -85,6 +87,7 @@ export function validScreenState(frame) {
       !integer(session.roundIndex, 0, source.rounds.length - 1) ||
       !integer(photoLength, 0, maxPhotoLength)) return false;
 
+  if (!validAuto(session.auto, session.phase)) return false;
   const players = session.players;
   if (!players || typeof players !== 'object' || Array.isArray(players) || Object.keys(players).length > 12 ||
       !Object.entries(players).every(([id, p]) => playerId.test(id) && text(p?.name, 25) &&

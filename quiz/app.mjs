@@ -1,8 +1,9 @@
+import { autoPaces, autoView, deal, quickPack, revealSeconds, validAuto } from './auto.mjs';
 import { demoPack, validPack, restoreDraft, createGame, restoreGame, command, publicState, findQuestion, kinds, points,
   standings, activeRound, roundIndex, roundQuestions, remainingQuestions, activeFinal, settle, modes, turnPlayer,
-  chooser, awaitingHandoff, finalTopics, remover, paces, pace, answerTime } from './game.mjs?v=22';
+  chooser, awaitingHandoff, finalTopics, remover, paces, pace, answerTime } from './game.mjs?v=23';
 import { connectRoom, token, validRoom } from './relay.mjs?v=3';
-import { screenState, validScreenState, photoChunkSize, photoBatchSize, screenPhotoChunk, validScreenPhoto } from './screen.mjs?v=7';
+import { screenState, validScreenState, photoChunkSize, photoBatchSize, screenPhotoChunk, validScreenPhoto } from './screen.mjs?v=8';
 import { read, write, update, photoData } from './storage.mjs?v=3';
 import { listenForHost, pairHost, askPin, validPin, waitingUrl } from '../tv-pair.mjs?v=1';
 
@@ -47,6 +48,10 @@ let wakeLock;
 let pair;
 const pairLabel = () => ({ attached: 'ТВ подключён ✓', waiting: `ТВ ${pair.pin()}: ждём экран…` })[pair?.state()] || 'Подключить ТВ';
 const raceWindow = 300;
+// Recover one lost packet while phones can still compete in the same race.
+const fastRetry = 100;
+const voteGrace = 350;
+const voteExpired = () => clock && !game.paused && Date.now() > clock.until + voteGrace;
 const modeNotes = {
   buzz: 'Ведущий читает вопрос и открывает кнопки. Отвечает тот, кто нажал быстрее всех.',
   turns: 'Игроки отвечают по кругу. Ошибся — вопрос переходит следующему.'
@@ -162,9 +167,14 @@ function showTimer(timer, paused = false, ticking = false) {
   if (timer && !bar.hidden && timer.kind === strip.kind && paused === strip.paused &&
       (paused || Math.abs(end - strip.end) < 900 || (!timer.left && strip.end <= Date.now()))) return;
   strip.ticks.forEach(clearTimeout);
+  clearInterval(strip.countdown);
   Object.assign(strip, { end, kind: timer?.kind || '', paused, ticks: [] });
   bar.hidden = !timer;
   if (!timer) return;
+  if (app.querySelector('[data-seconds-left]')) {
+    showSeconds();
+    if (!paused) strip.countdown = setInterval(showSeconds, 200);
+  }
   bar.dataset.kind = timer.kind;
   const fill = bar.firstChild;
   fill.style.animation = 'none';
@@ -384,17 +394,22 @@ function renderHome() {
   const chosen = cards.find(card => card.id === chosenPack) || cards[0];
   const count = chosen.questions;
   const photos = chosen.id === 'draft' ? draft.rounds.flatMap(roundQuestions).filter(question => question.image).length : 0;
-  const menu = savedRoom
-    ? `<p class="saved-room">Игра идёт${savedInfo ? ': ' + escape(savedInfo) : ''}</p><div class="actions">
-        <a class="button primary" href="${escape(pageLink('host', savedRoom))}">Продолжить игру</a>${action('launch', 'Новая игра')}${action('edit', 'Редактор вопросов')}</div>`
-    : `<div class="actions">${action('launch', 'Создать комнату', '', 'primary')}${action('edit', 'Редактор вопросов')}</div>`;
+  const resume = savedRoom ? `<p class="saved-room">Игра идёт${savedInfo ? ': ' + escape(savedInfo) : ''}</p>
+    <a class="button primary" href="${escape(pageLink('host', savedRoom))}">Продолжить игру</a>` : '';
+  const menu = `<div class="actions">${action('launch', savedRoom ? 'Новая игра' : 'Создать комнату', '', savedRoom ? '' : 'primary')}${action('edit', 'Редактор вопросов')}</div>`;
   const picked = `<p class="picked-pack">Набор: <strong>${escape(chosen.title)}</strong> · <a href="#packs">выбрать другой</a></p>`;
   app.innerHTML = `<section class="hero">
     <div class="hero-copy">
-      <a class="menu-link" href="../"><span aria-hidden="true">←</span> Все игры</a>
+      <div class="hero-links"><a class="menu-link" href="../"><span aria-hidden="true">←</span> Все игры</a>
+        <a class="menu-link" href="../screen.html">Это экран ТВ <span aria-hidden="true">→</span></a></div>
       <p class="eyebrow">Квиз для компании</p>
       <h1>Вне очереди<span>.</span></h1>
-      <p class="intro">Вопросы на ТВ. Кнопка на телефоне. Ответы вслух.</p>
+      <p class="intro">Играйте с друзьями на телефонах и большом экране.</p>
+      ${resume}
+      <button class="auto-entry" type="button" data-action="auto">
+        <span><strong>Без ведущего</strong><small>12 вопросов · Фото, факты и логика</small></span><b aria-hidden="true">→</b>
+      </button>
+      <p class="classic-label">С ведущим</p>
       <div class="hero-facts"><strong>${questionLabel(count)}</strong>${photos ? `<span>${questionLabel(photos)} с фото</span>` : ''}${chosen.finals ? '<span>Финал со ставками</span>' : ''}</div>
       <nav class="home-menu" aria-label="Главное меню">${homeNote ? `<p class="saved-room">${homeNote}</p>` : ''}${picked}${menu}</nav>
     </div>
@@ -483,7 +498,87 @@ function lobbySteps() {
   </ol>`;
 }
 
+function autoLobby() {
+  const count = Object.keys(game.players).length;
+  const seat = game.players[game.auto.seat];
+  return `<div class="dashboard auto-lobby">
+    <section class="panel lobby-copy">
+      <p class="eyebrow">Без ведущего · 1–12 игроков</p><h1>Играют все</h1>
+      <p>Выберите один из четырёх вариантов. Когда все ответят или время выйдет, появится разбор.</p>
+      <p class="muted">За верный ответ +100, в финале +200. С третьего верного ответа подряд ещё +50 за каждый.</p>
+      <h2>Время на вопрос</h2>
+      <div class="actions" role="group" aria-label="Время на вопрос">${autoPaces.map(seconds =>
+        action('pace', seconds + ' с', `data-seconds="${seconds}" aria-pressed="${game.pace === seconds}"`, game.pace === seconds ? 'primary' : '')).join('')}</div>
+      <h2>Игроки <span class="count">${count}/12</span></h2>
+      ${count ? scoreList(standings(game)) : '<p class="muted">Войдите с этого устройства или пригласите друзей по QR-коду.</p>'}
+      <div class="actions">${seat ? `<strong>Вы играете как ${escape(seat.name)}</strong>` :
+        action('sit', 'Я тоже играю', count >= 12 ? 'disabled' : '')}
+        ${action('start', 'Начать игру', count ? '' : 'disabled', 'primary')}</div>
+      <p class="muted" data-tv-tip ${pair?.state() === 'attached' ? 'hidden' : ''}>Для большого экрана выберите «Это экран ТВ» на телевизоре и введите его код в «Подключить ТВ» на телефоне.</p>
+      <p class="muted">Оставьте эту вкладку открытой. Она переключает вопросы и считает очки.</p>
+    </section>
+    <section class="panel invite"><div id="join-qr"></div><h2>Войти с телефона</h2>
+      ${action('copy', 'Скопировать ссылку')}<a class="text-link" href="${escape(invite)}" target="_blank" rel="noopener">Открыть игрока ↗</a></section>
+  </div>`;
+}
+
+function autoPanel(view, question, phase, paused, people, id, selected, sending = false) {
+  const reveal = phase === 'reveal';
+  const submitted = view.submitted.includes(id);
+  const canChoose = id && !paused && !reveal && !submitted && !sending;
+  const gain = Number(view.gains?.[id]) || 0;
+  const streak = Number(view.streaks?.[id]) || 0;
+  const number = view.number;
+  const round = Math.ceil(number / 4);
+  const status = paused ? 'Игра на паузе' : reveal ? (number === view.total ? 'Дальше — итоги' : 'Дальше — следующий вопрос') :
+    sending ? 'Отправляем…' : submitted ? 'Ответ принят' : id ? 'Выберите ответ' : 'Ждём ответы';
+  const feedback = !id ? '' : !submitted ? 'Нет ответа' : gain ? `Верно! +${gain}${streak >= 3 ? ' · Серия ' + streak : ''}` : 'Мимо · 0 очков';
+  const choices = view.choices.map((choice, i) => {
+    const picked = i === selected && (submitted || sending);
+    const correct = reveal && i === view.correct;
+    const style = correct ? ' correct' : picked ? (reveal ? ' wrong' : ' picked') : '';
+    const description = correct ? ' · верный ответ' : picked ? ' · ваш ответ' : '';
+    const contents = `<b>${'АБВГ'[i]}</b><span>${escape(choice)}</span>${reveal ? `<small>${correct ? '✓ ' : ''}${view.counts[i]} чел.</small>` : picked ? '<small>✓</small>' : ''}`;
+    return id ? `<button type="button" class="auto-option${style}" data-action="choose" data-choice="${i}" aria-label="${escape(choice + description)}" aria-pressed="${picked}" ${canChoose ? '' : 'disabled'}>${contents}</button>` :
+      `<div class="auto-option${style}">${contents}</div>`;
+  }).join('');
+  return `<section class="panel auto-card${question.image ? ' with-photo' : ''}" data-stage="${round}" data-number="${number}">
+    <div class="auto-meta"><span>${number} / ${view.total} · ${escape(question.category)}</span><strong>${round === 3 ? 'Финал ×2' : 'Раунд ' + round}</strong></div>
+    <div class="auto-body">
+      ${question.image ? `<img class="auto-photo" src="${escape(question.image)}" alt="Фото к вопросу">` : ''}
+      <div class="auto-copy">
+        <h1>${escape(question.prompt)}</h1>
+        <div class="auto-options">${choices}</div>
+        ${reveal ? `<div class="auto-fact" role="status">${feedback ? `<strong>${feedback}</strong>` : ''}<p>${escape(view.explanation)}</p></div>` : ''}
+      </div>
+    </div>
+    <div class="auto-status"><strong role="status">${status}</strong><span data-votes>Ответили ${view.submitted.length} из ${people}</span><b data-seconds-left></b></div>
+  </section>`;
+}
+
+function askSeat() {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'score-dialog';
+  dialog.innerHTML = `<form method="dialog"><h2>Я тоже играю</h2>
+    <label>Имя на табло<input name="name" required maxlength="24" autocomplete="nickname"></label>
+    <div class="actions"><button class="button primary" value="join">Войти</button>
+    <button class="button quiet" formnovalidate value="cancel">Отмена</button></div></form>`;
+  document.body.append(dialog);
+  dialog.addEventListener('close', () => {
+    const name = dialog.querySelector('input').value.trim();
+    dialog.remove();
+    if (dialog.returnValue !== 'join' || !name || !game?.auto || game.phase !== 'lobby' || game.auto.seat) return;
+    const id = 'p' + token();
+    if (command(game, pack, { type: 'join', id, name })) {
+      game.auto.seat = id;
+      syncHost(true);
+    } else message('В комнате уже 12 игроков.');
+  });
+  dialog.showModal();
+}
+
 function lobby() {
+  if (game.auto) return autoLobby();
   return `<div class="dashboard">
     <section class="panel lobby-copy"><p class="eyebrow">Комната открыта</p><h1>${escape(pack.title)}</h1>
       ${lobbySteps()}
@@ -499,6 +594,7 @@ function lobby() {
 
 function renderHost() {
   const phase = game.phase;
+  const freshCard = game.auto && phase === 'question' && app.querySelector('.auto-card')?.dataset.number !== String(game.auto.index + 1);
   const current = findQuestion(pack, game.current);
   const round = activeRound(pack, game);
   const stage = roundIndex(game) + 1;
@@ -514,7 +610,11 @@ function renderHost() {
     ${picker ? `<p class="turn-note">${game.mode === 'turns' ? 'Выбирает и отвечает первым' : 'Выбирает вопрос'}: <strong>${escape(picker)}</strong></p>` : ''}
     ${cardGrid(round, game.used, true)}${modeSwitch()}${paceSwitch()}</section>`;
   if (phase === 'intermission') content = intermission(pack, game, true);
-  if (phase === 'question' || phase === 'reveal') {
+  if (game.auto && current) {
+    const seat = game.auto.seat;
+    content = autoPanel(autoView(game, current), current, phase, game.paused,
+      Object.keys(game.players).length, seat, game.auto.votes[seat]);
+  } else if (phase === 'question' || phase === 'reveal') {
     const queue = game.queue.map(id => game.players[id].name);
     const turns = game.mode === 'turns';
     const idle = phase === 'question' && !game.opened && !game.answering;
@@ -560,20 +660,24 @@ function renderHost() {
       <div class="dock">${next ? action('unveil', 'Открыть: ' + escape(game.players[next.id].name), '', 'primary') + action('unveil', 'Сразу итоги', 'data-all="true"', 'quiet') :
         action('unveil', 'Показать итоги', '', 'primary')}</div></aside></div>`;
   }
-  if (phase === 'results') content = resultsPanel(game, pack) + againPanel();
+  if (phase === 'results') content = resultsPanel(game, pack) + (game.auto ?
+    `<section class="panel again"><h2>Ещё одна партия?</h2><p>Все остаются в комнате. Счёт начнётся с нуля.</p>
+    <div class="actions">${action('again', 'Сыграть ещё', '', 'primary')}${action('close', 'Закончить вечер', '', 'quiet')}</div></section>` : againPanel());
   const heard = app.querySelector('.host-sound audio');
   // During the game the phone is a remote: service buttons fold into a menu, the verdict buttons stay under the thumb.
   const running = !['lobby', 'results'].includes(phase);
   const menuOpen = app.querySelector('.room-menu')?.open;
   const service = `${action('pair', pairLabel(), '', pair?.state() === 'attached' ? '' : 'primary')}<a class="button quiet" href="${escape(tvLink())}" data-tv target="_blank" rel="noopener">Экран ТВ здесь ↗</a>${action('copy-tv', 'Ссылка ТВ', '', 'quiet')}${action('copy', 'Пригласить')}`;
   app.innerHTML = `<div class="room-bar"><div><a class="menu-link" href="./"><span aria-hidden="true">←</span> Меню квиза</a><strong>${escape(pack.title)}</strong><small>${playersLabel(Object.keys(game.players).length)}</small></div>
-    <div class="actions">${running ? `${action('undo', 'Отмена', game.previous ? '' : 'disabled', 'quiet')}${action('pause', game.paused ? 'Продолжить игру' : 'Пауза', `aria-pressed="${Boolean(game.paused)}"`, game.paused ? 'primary' : 'quiet')}
+    <div class="actions">${running ? `${game.auto ? '' : action('undo', 'Отмена', game.previous ? '' : 'disabled', 'quiet')}${action('pause', game.paused ? 'Продолжить игру' : 'Пауза', `aria-pressed="${Boolean(game.paused)}"`, game.paused ? 'primary' : 'quiet')}
       <details class="room-menu" ${menuOpen ? 'open' : ''}><summary class="button quiet">Меню</summary><div class="actions">${service}${action('close', 'Закрыть комнату', '', 'quiet')}</div></details>` :
-      `${service}${action('undo', 'Отмена', game.previous ? '' : 'disabled', 'quiet')}${action('close', 'Закрыть комнату', '', 'quiet')}`}</div></div>
+      `${service}${game.auto ? '' : action('undo', 'Отмена', game.previous ? '' : 'disabled', 'quiet')}${action('close', 'Закрыть комнату', '', 'quiet')}`}</div></div>
     ${game.paused ? '<p class="paused-note" role="status">Пауза. Кнопки игроков и таймер остановлены.</p>' : ''}
-    ${roundRail(pack, game)}${content}${!['lobby', 'results'].includes(phase) ? `<section class="panel score-panel"><h2>Счёт</h2>${scoreList(standings(game), !['final', 'showdown'].includes(phase))}</section>` : ''}`;
+    ${game.auto ? '' : roundRail(pack, game)}${content}${!['lobby', 'results'].includes(phase) ? `<section class="panel score-panel"><h2>Счёт</h2>${scoreList(standings(game), !game.auto && !['final', 'showdown'].includes(phase))}</section>` : ''}`;
   document.body.classList.toggle('docked', Boolean(app.querySelector('.dock')));
   showTimer(timerView(), game.paused);
+  if (game.auto) showSeconds();
+  if (freshCard) scrollTo(0, 0);
   // A redraw for a buzz or a hint must not cut off the track the host is listening to.
   const fresh = app.querySelector('.host-sound audio');
   if (heard && fresh?.getAttribute('src') === heard.getAttribute('src')) fresh.replaceWith(heard);
@@ -609,6 +713,8 @@ function presentation(session, source, question, invite = '', show = {}) {
     ${invite ? `<div class="invite"><div id="join-qr"></div><p class="join-link">${escape(invite.replace(/^https?:\/\//, ''))}</p></div>` : ''}
     <div class="center"><p class="eyebrow">Собираем игроков</p><h1>${escape(source.title)}</h1>
     ${invite ? '<p class="intro">Наведите камеру телефона на QR-код, чтобы войти в игру.</p>' : ''}${scoreList(standings(session))}</div></section>`;
+  else if (session.auto && question) content = autoPanel(session.auto, question, session.phase,
+    session.paused, Object.keys(session.players).length);
   else if (session.phase === 'board' && show.splash) content = roundSplash(source, session);
   else if (session.phase === 'board') content = `<section class="panel round-board" data-stage="${stage}"><div class="section-top">
     <p class="turn-note">${session.turn ? `${session.mode === 'turns' ? 'Выбирает и отвечает первым' : 'Выбирает вопрос'}: <strong>${escape(name(session.turn))}</strong>` : escape(round.title)}</p>
@@ -638,13 +744,14 @@ function timerView() {
 function armClock() {
   const seconds = game ? pace(game) : 0;
   // The answer clock starts for whoever pressed the button or answers after a miss: they have heard the question already.
-  const kind = !seconds || game.phase !== 'question' ? '' : game.answering ? (game.opened || game.buzzed.length > 1 ? 'answer' : '') :
+  const kind = game.auto ? (game.phase === 'question' ? 'buzz' : game.phase === 'reveal' ? 'answer' : '') :
+    !seconds || game.phase !== 'question' ? '' : game.answering ? (game.opened || game.buzzed.length > 1 ? 'answer' : '') :
     game.opened && !game.race?.length ? 'buzz' : '';
   // A player who joins the queue must not restart the clock of the one who is answering.
   const key = kind && [kind, game.ticket, game.answering || game.buzzed.length].join(':');
   if (!kind) clock = null;
   else if (clock?.key !== key) {
-    const total = (kind === 'buzz' ? seconds : answerTime) * 1000;
+    const total = (kind === 'buzz' ? seconds : game.auto ? revealSeconds : answerTime) * 1000;
     clock = { key, kind, total, until: Date.now() + total };
   }
   if (clock && game.paused && clock.left === undefined) clock.left = Math.max(0, clock.until - Date.now());
@@ -653,6 +760,15 @@ function armClock() {
     delete clock.left;
   }
   clearTimeout(clockTimer);
+  if (game.auto && clock && !game.paused) {
+    const advance = { type: 'advance', phase: game.phase, ticket: game.ticket };
+    // Allow a last tap to finish its trip from a phone before revealing the answer.
+    const grace = game.phase === 'question' ? voteGrace : 0;
+    clockTimer = setTimeout(() => {
+      if (game?.auto && clock?.key === key && command(game, pack, advance, true)) syncHost(true);
+    }, Math.max(0, clock.until + grace - Date.now()));
+    return;
+  }
   if (clock?.kind === 'buzz' && clock.left === undefined) clockTimer = setTimeout(() => {
     // Nobody pressed in time: the answer opens by itself, as it does in «Своя игра».
     if (!game || clock?.key !== key || game.paused || game.answering || game.race?.length || game.queue.length) return;
@@ -661,6 +777,14 @@ function armClock() {
       syncHost(true);
     }
   }, Math.max(0, clock.until - Date.now()) + 40);
+}
+
+function showSeconds() {
+  const label = app.querySelector('[data-seconds-left]');
+  if (!label || !strip.kind) return;
+  const seconds = Math.ceil(Math.max(0, strip.end - Date.now()) / 1000);
+  const text = strip.paused ? 'Ⅱ' : seconds + ' с';
+  if (label.textContent !== text) label.textContent = text;
 }
 
 function sendScreen() {
@@ -713,7 +837,7 @@ function restoreFinalChecks(live) {
   flushFinalChecks(pending).catch(localError);
 }
 
-function syncHost(changed = false, force = false) {
+function syncHost(changed = false, force = false, incomingAction) {
   if (!game) return;
   if (changed) armClock();
   if (changed || force || Date.now() - lastPublicSend > 320) {
@@ -724,7 +848,10 @@ function syncHost(changed = false, force = false) {
     for (const id of correctFinal) if (!Object.hasOwn(game.finalAnswers, id)) correctFinal.delete(id);
     sendScreen();
     saveLive().catch(localError);
-    renderHost();
+    // Keep the creator's buttons mounted while a different player answers.
+    const counter = incomingAction === 'choose' && game.phase === 'question' && app.querySelector('[data-votes]');
+    if (counter) counter.textContent = `Ответили ${Object.keys(game.auto.votes).length} из ${Object.keys(game.players).length}`;
+    else renderHost();
   }
 }
 
@@ -749,14 +876,26 @@ function startHost() {
   screen = 'room';
   connection = connectRoom(room, frame => {
     if (frame.type !== 'player') return;
+    if (game.auto?.seat && frame.action?.id === game.auto.seat) return;
+    if (game.auto && frame.action?.type === 'choose' && voteExpired()) return;
     const changed = command(game, pack, frame.action);
     if (changed) armRace();
-    syncHost(changed);
+    syncHost(changed, false, frame.action?.type);
   }, links => {
     setNetwork(links);
     syncHost(false, true);
   });
   const activeTvRoom = tvRoom;
+  if (game.auto) {
+    // Refresh all screens after a lost transition, even if nobody is tapping.
+    const refresh = setInterval(() => {
+      if (tvRoom !== activeTvRoom || !game) return clearInterval(refresh);
+      if (game.phase === 'question' || game.phase === 'reveal') {
+        syncHost(false, true);
+        sendScreen();
+      }
+    }, 1500);
+  }
   let lastScreenReply = 0;
   let lastPhotoReply = 0;
   screenConnection = connectRoom(activeTvRoom, frame => {
@@ -818,19 +957,23 @@ function announceClosed(code, screenCode, view) {
   setTimeout(() => { clearInterval(repeat); players.close(); screens.close(); }, 5000);
 }
 
-async function launch() {
+async function launch(automatic = false) {
   if (screen === 'launching') return;
   const previousRoom = savedRoom;
   if (previousRoom && !confirm('Начать новую игру вместо сохранённой? Счёт старой комнаты будет сброшен.')) return;
   const previous = screen;
   screen = 'launching';
   try {
-    pack = await loadPack(previous === 'home' ? chosenPack : 'draft');
+    pack = automatic ? validPack(quickPack()) : await loadPack(previous === 'home' ? chosenPack : 'draft');
     if (previousRoom) await retire(previousRoom);
     room = token();
     tvRoom = token();
-    game = createGame(stored('vne-ocheredi-mode'));
+    game = createGame(automatic ? 'buzz' : stored('vne-ocheredi-mode'));
     if (Object.hasOwn(paces, stored('vne-ocheredi-pace') ?? '')) game.pace = Number(stored('vne-ocheredi-pace'));
+    if (automatic) {
+      game.auto = deal(pack);
+      game.pace = 15;
+    }
     correctFinal.clear();
     await storeDraftNow();
     try {
@@ -907,10 +1050,15 @@ async function downloadDeck() {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
+function chooseOnDevice(choice) {
+  const id = game.auto.seat;
+  if (id && !voteExpired() && command(game, pack, { type: 'choose', choice, id, ticket: game.ticket })) syncHost(true);
+}
+
 async function hostButton(button) {
   const { action: type, i, j, id, verdict, path } = button.dataset;
   try {
-    if (type === 'launch') return await launch();
+    if (type === 'launch' || type === 'auto') return await launch(type === 'auto');
     if (type === 'choose-pack') {
       chosenPack = id;
       remember('vne-ocheredi-pack', id);
@@ -981,7 +1129,12 @@ async function hostButton(button) {
       message('Звук запущен на ТВ.');
       return;
     }
-    if (type === 'again') {
+    if (game.auto && type === 'sit') return askSeat();
+    if (game.auto && type === 'choose') {
+      chooseOnDevice(Number(button.dataset.choice));
+      return;
+    }
+    if (type === 'again' && !game.auto) {
       if (button.disabled) return;
       button.disabled = true;
       let next;
@@ -1003,7 +1156,7 @@ async function hostButton(button) {
       return;
     }
     if (type === 'mode') remember('vne-ocheredi-mode', button.dataset.mode);
-    if (type === 'pace') remember('vne-ocheredi-pace', Number(button.dataset.seconds));
+    if (type === 'pace' && !game.auto) remember('vne-ocheredi-pace', Number(button.dataset.seconds));
     if (type === 'close') {
       if (confirm('Закрыть эту комнату? Счёт текущей игры будет сброшен.')) await leaveHost();
       return;
@@ -1018,6 +1171,14 @@ async function hostButton(button) {
     if (command(game, pack, { type, question: id, verdict, skip, mode: button.dataset.mode, topic: topic === undefined ? undefined : Number(topic),
       player, seconds: Number(seconds), all: all === 'true', correct: [...correctFinal] }, true)) {
       syncHost(true);
+      if (type === 'open' && game.opened) {
+        const openedGame = game;
+        const revision = game.revision;
+        setTimeout(() => {
+          // A newer state already includes the signal. Never replay a stale question.
+          if (game === openedGame && game.revision === revision) syncHost(false, true);
+        }, fastRetry);
+      }
     }
   } catch (error) { message(error.message); }
 }
@@ -1028,6 +1189,8 @@ function initHost() {
     if (!button) return;
     button.textContent = pairLabel();
     button.classList.toggle('primary', state !== 'attached');
+    const tvTip = app.querySelector('[data-tv-tip]');
+    if (tvTip) tvTip.hidden = state === 'attached';
     const steps = app.querySelector('.steps');
     if (steps && game?.phase === 'lobby') steps.outerHTML = lobbySteps();
     if (state === 'attached') message('ТВ подключён.');
@@ -1145,6 +1308,8 @@ function initPlayer() {
   // The logo must not take a player out of the game into the host's menu.
   document.querySelector('.wordmark')?.removeAttribute('href');
   const storageKey = 'vne-ocheredi-player-' + room;
+  const choiceKey = storageKey + '-choice';
+  let selected = stored(choiceKey);
   let player = stored(storageKey);
   if (!player || typeof player.name !== 'string' || !/^p[a-f0-9]{24}$/.test(player.id || '')) player = null;
   let state, pending;
@@ -1161,7 +1326,7 @@ function initPlayer() {
 
   // The reaction clock starts when this phone shows the open button, whatever the network delay was.
   function watchButton() {
-    const lit = state.phase === 'question' && state.opened && !state.answering && state.mode !== 'turns' &&
+    const lit = !state.auto && state.phase === 'question' && state.opened && !state.answering && state.mode !== 'turns' &&
       Boolean(player) && !state.buzzed.includes(player.id);
     if (lit && !wasLit) {
       litAt = performance.now();
@@ -1199,6 +1364,7 @@ function initPlayer() {
     const view = buzzer(me);
     if (view.disabled) return;
     const now = performance.now();
+    if (now < lockedUntil) return;
     if (view.early) {
       lockedUntil = now + falseStart;
       clearTimeout(lockTimer);
@@ -1206,7 +1372,6 @@ function initPlayer() {
       renderPlayer();
       return;
     }
-    if (now < lockedUntil) return;
     navigator.vibrate?.(35);
     reliable({ type: 'buzz', ms: Math.max(0, Math.round(now - litAt)) });
   }
@@ -1215,6 +1380,7 @@ function initPlayer() {
     const me = player && state?.players.find(person => person.id === player.id);
     const themes = Array.isArray(state?.themes) ? state.themes : [];
     if (state?.closed) {
+      showTimer(null);
       app.innerHTML = '<section class="panel center"><h1>Комната закрыта</h1><p>Попросите ведущего прислать новую ссылку.</p><a class="button" href="./">На главную</a></section>';
       return;
     }
@@ -1236,8 +1402,27 @@ function initPlayer() {
       state.sound ? '<p class="sound-note"><span aria-hidden="true">♪</span> Звук играет на ТВ</p>' : ''}`;
     const sameStep = previousPanel?.dataset.phase === state.phase && previousPanel.dataset.ticket === state.ticket &&
       previousPanel.dataset.step === step;
-    showTimer(state.phase === 'question' ? state.timer : null, state.paused);
     let content;
+    if (state.auto && ['question', 'reveal'].includes(state.phase)) {
+      const choice = selected?.ticket === state.ticket && selected.id === me.id ? selected.choice : undefined;
+      const active = pending?.type === 'choose';
+      const previous = app.querySelector('.auto-card');
+      const status = [state.ticket, state.phase, state.paused, choice, active, state.auto.submitted.includes(me.id)].join('|');
+      if (previous?.dataset.status === status) {
+        showTimer(state.timer, state.paused);
+        // Preserve the button under a finger as the other players answer.
+        previous.querySelector('[data-votes]').textContent = `Ответили ${state.auto.submitted.length} из ${state.players.length}`;
+        return;
+      }
+      app.innerHTML = `<div class="player-seat"><strong>${escape(me.name)}</strong><span>${me.score} очков</span></div>` +
+        autoPanel(state.auto, state, state.phase, state.paused, state.players.length, me.id, choice, active);
+      app.querySelector('.auto-card').dataset.status = status;
+      if (state.phase === 'question' && previous?.dataset.number !== String(state.auto.number)) scrollTo(0, 0);
+      showTimer(state.timer, state.paused);
+      showSeconds();
+      return;
+    }
+    showTimer(state.phase === 'question' ? state.timer : null, state.paused);
     if (state.phase === 'question') {
       const view = buzzer(me);
       if (state.answering === me.id && answeringSeen !== state.ticket) {
@@ -1290,7 +1475,7 @@ function initPlayer() {
       const turn = state.players.find(person => person.id === (state.chooser || state.turn));
       const turns = state.mode === 'turns';
       const copy = {
-        lobby: ['Ты в игре', 'Ведущий скоро начнёт.'],
+        lobby: ['Ты в игре', state.auto ? `12 вопросов, по ${state.auto.seconds} с на каждый. Выбирай один из четырёх вариантов.` : 'Ведущий скоро начнёт.'],
         board: turn ? [turn.id === me.id ? 'Твой ход' : `${turns ? 'Ход' : 'Выбирает'}: ${turn.name}`,
           turn.id === me.id ? (turns ? 'Выбери вопрос вслух и отвечай первым.' : 'Выбери вопрос вслух.') : 'Следи за табло.'] :
           ['Выбирают вопрос', 'Следи за табло.'],
@@ -1322,7 +1507,7 @@ function initPlayer() {
         'Ведущий не отвечает. Проверьте, что его вкладка открыта. Если игра уже завершена, попросите новый QR-код.' :
         'Связь пока не появилась. Если вы в одном Wi‑Fi, ведущий может запустить локальную версию.';
     }
-    if (hostSeen && Date.now() - hostSeen > 14000) network.textContent = 'Ждём ведущего';
+    if (hostSeen && Date.now() - hostSeen > 14000) network.textContent = state?.auto ? 'Ждём связь с игрой' : 'Ждём ведущего';
   }
 
   function reliable(body) {
@@ -1331,12 +1516,17 @@ function initPlayer() {
     sendPlayer(pending);
     renderPlayer();
     const request = pending;
+    if (request.type === 'buzz' || request.type === 'choose') {
+      setTimeout(() => {
+        if (pending === request && !state.paused) sendPlayer(request);
+      }, fastRetry);
+    }
     const timer = setInterval(() => {
       if (pending !== request) { clearInterval(timer); pendingPlayerTimers.delete(timer); return; }
       if (Date.now() - started > 6500) {
         pending = null;
         renderPlayer();
-        message('Ведущий не подтвердил действие. Попробуйте ещё раз.');
+        message(state.auto ? 'Нет подтверждения от игры. Проверьте связь.' : 'Ведущий не подтвердил действие. Попробуйте ещё раз.');
         return;
       }
       sendPlayer(request);
@@ -1348,7 +1538,7 @@ function initPlayer() {
   const phases = ['lobby', 'board', 'question', 'reveal', 'intermission', 'themes', 'final', 'showdown', 'results'];
   function receive(frame) {
     const next = frame.state;
-    if (frame.type !== 'state' || !next || !phases.includes(next.phase) || !Number.isSafeInteger(next.revision) ||
+    if (frame.type !== 'state' || !next || !validAuto(next.auto, next.phase) || !phases.includes(next.phase) || !Number.isSafeInteger(next.revision) ||
         !Array.isArray(next.players) || next.players.length > 12 || !next.players.every(p => p && typeof p.name === 'string' &&
         /^p[a-zA-Z0-9_-]{1,48}$/.test(p.id || '') && Number.isSafeInteger(p.score)) ||
         ![next.buzzed, next.queue, next.submitted].every(Array.isArray)) return;
@@ -1356,13 +1546,26 @@ function initPlayer() {
     setNetwork(currentNetwork);
     if (state && next.revision <= state.revision) return;
     if (pending && (next.ticket !== pending.ticket ||
+      (pending.type === 'choose' && (next.phase !== 'question' || next.auto?.submitted.includes(player.id))) ||
       (pending.type === 'buzz' && (next.buzzed.includes(player.id) || next.phase !== 'question')) ||
       (pending.type === 'strike' && (next.phase !== 'themes' || next.themes?.[pending.topic]?.out !== false)) ||
       (pending.type === 'final-answer' && (next.submitted.includes(player.id) || next.phase !== 'final')))) pending = null;
     if (next.timer && typeof next.timer === 'object') next.timer.at = Date.now(); else next.timer = null;
-    if (next.ticket !== state?.ticket) finalDraft = { answer: '', wager: '0' };
+    if (next.ticket !== state?.ticket) {
+      finalDraft = { answer: '', wager: '0' };
+      clearTimeout(lockTimer);
+      lockedUntil = 0;
+      wasLit = false;
+    }
     state = next;
     watchButton();
+    if (player && state.auto && state.phase === 'question' && !state.paused && !pending &&
+        !state.auto.submitted.includes(player.id)) {
+      if (selected?.id === player.id && selected.ticket === state.ticket) {
+        reliable({ type: 'choose', choice: selected.choice });
+        return;
+      }
+    }
     if (player) renderPlayer();
   }
 
@@ -1375,6 +1578,13 @@ function initPlayer() {
   app.addEventListener('click', event => {
     const type = event.target.closest('[data-action]')?.dataset.action;
     if (type === 'buzz' && event.detail === 0) press();
+    if (type === 'choose' && state?.auto && !state.paused && state.phase === 'question' && !pending &&
+        !state.auto.submitted.includes(player.id)) {
+      const choice = Number(event.target.closest('[data-action]').dataset.choice);
+      selected = { choice, ticket: state.ticket, id: player.id };
+      remember(choiceKey, selected);
+      reliable({ type: 'choose', choice });
+    }
     if (type === 'strike') reliable({ type: 'strike', topic: Number(event.target.closest('[data-action]').dataset.topic) });
     if (type === 'change-name') {
       player = null;
@@ -1516,7 +1726,6 @@ function initTv() {
     const question = view.question;
     const shown = photo?.url && question ? { ...question, image: photo.url } : question;
     const html = presentation(view.session, view.source, shown, view.invite, { picked: hold?.picked, splash: hold?.splash, flash });
-    showTimer(hold ? null : snapshot.session.timer, snapshot.session.paused, true);
     if (html !== lastHtml) {
       lastHtml = html;
       app.innerHTML = html;
@@ -1526,10 +1735,12 @@ function initTv() {
       }
       fit();
     }
+    showTimer(hold ? null : snapshot.session.timer, snapshot.session.paused, true);
+    if (snapshot.session.auto) showSeconds();
   }
   // A question of any length stays on one screen: its text shrinks until the page stops scrolling.
   function fit() {
-    const heading = app.querySelector('.question h1');
+    const heading = app.querySelector('.question h1, .auto-copy h1');
     if (!heading) return;
     heading.style.fontSize = '';
     if (!matchMedia('(min-width: 751px)').matches) return;
@@ -1558,7 +1769,7 @@ function initTv() {
       lastSeen = Date.now();
       network.hidden = false;
       network.classList.add('online');
-      network.textContent = 'Связь с ведущим';
+      network.textContent = frame.view.session.auto ? 'Связь с игрой' : 'Связь с ведущим';
       if (snapshot && (frame.view.revision < snapshot.revision ||
           (frame.view.revision === snapshot.revision && frame.view.invite === snapshot.invite))) return;
       const before = snapshot;
@@ -1602,7 +1813,7 @@ function initTv() {
     if (now - lastRequest >= 2400) request();
     if (lastSeen && now - lastSeen > 9000) {
       network.classList.remove('online');
-      network.textContent = 'Ждём ведущего';
+      network.textContent = snapshot?.session.auto ? 'Ждём связь с игрой' : 'Ждём ведущего';
     }
     if (photo && !photo.url) {
       const indexes = [];

@@ -1,3 +1,4 @@
+import { autoHost, autoView, choose } from './auto.mjs';
 import { demoPack, bundledImages, legacyZodiacImages, zodiacPrompt } from './starter.mjs?v=17';
 export { demoPack };
 
@@ -346,6 +347,7 @@ function applyPlayer(game, pack, action) {
     return true;
   }
   if (!player || game.paused || action.ticket !== game.ticket) return false;
+  if (game.auto) return choose(game, findQuestion(pack, game.current), action);
   if (action.type === 'strike') return remover(game) === id && strike(game, pack, action.topic);
   if (action.type === 'buzz' && game.phase === 'question' && game.opened && !game.buzzed.includes(id)) {
     game.buzzed.push(id);
@@ -372,6 +374,11 @@ export function command(game, pack, action, host = false) {
     game.revision++;
     return true;
   }
+  if (game.auto && host) {
+    if (!autoHost(game, pack, findQuestion(pack, game.current), action)) return false;
+    game.revision++;
+    return true;
+  }
   if (host && action.type === 'undo') {
     if (!game.previous) return false;
     const { revision, players, paused } = game;
@@ -395,6 +402,7 @@ export function publicState(game, pack) {
   // In the final the phones show the question next to the answer field.
   const shown = game.phase === 'final' ? activeFinal(pack, game) : question && !closed ? question : null;
   return {
+    auto: autoView(game, question),
     phase: game.phase, revision: game.revision, ticket: game.ticket, players: standings(game),
     roundNumber: roundIndex(game) + 1, roundTotal: pack.rounds.length, roundTitle: activeRound(pack, game).title,
     answering: game.answering, queue: [...game.queue], buzzed: [...game.buzzed], opened: game.opened,

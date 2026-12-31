@@ -976,7 +976,14 @@ window.createComm = function(role) {
       pendingBingoCb = callback;
       pendingBingoRequest = { type: 'bingo', marks, roundId: cardRound, request: Math.random().toString(36).slice(2) };
       transmitPendingMarks();
-      sendToHost(pendingBingoRequest);
+      const request = pendingBingoRequest;
+      sendToHost(request);
+      // Retry the same claim promptly, even if a slower mark sync is already scheduled.
+      if (request.roundId != null) {
+        setTimeout(() => {
+          if (pendingBingoRequest === request) sendToHost(request);
+        }, 100);
+      }
       scheduleRetry();
     };
   }
