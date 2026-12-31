@@ -1,4 +1,4 @@
-import { autoFinal, autoHost, autoPoints, autoView, choose } from './auto.mjs?v=2';
+import { autoFinal, autoHost, autoPoints, autoView, choose } from './auto.mjs?v=3';
 import { demoPack, bundledImages, legacyZodiacImages, zodiacPrompt } from './starter.mjs?v=17';
 export { demoPack };
 
@@ -150,7 +150,7 @@ export const turnPlayer = game => byTurns(game) && order(game).length ? order(ga
 export const chooser = game => byTurns(game) ? turnPlayer(game) :
   own(game.players, game.chooser || '') ? game.chooser : order(game)[0] || null;
 // A «кот в мешке» nobody has been given yet: the screens keep the question closed until the host hands it over.
-export const awaitingHandoff = (game, pack) => game.phase === 'question' && !game.opened && !game.answering &&
+export const awaitingHandoff = (game, pack) => !game.auto && game.phase === 'question' && !game.opened && !game.answering &&
   !game.buzzed.length && order(game).length > 0 && findQuestion(pack, game.current)?.kind === 'handoff';
 
 export const finalTopics = (pack, game) => (pack.finals || []).map((final, index) =>
@@ -179,6 +179,7 @@ export function settle(game) {
   game.race = [];
   if (!game.answering) game.answering = ranked.shift();
   game.queue.push(...ranked);
+  if (game.auto?.style === 'race') game.opened = false;
   game.revision++;
   return true;
 }
