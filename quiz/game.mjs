@@ -1,4 +1,4 @@
-import { autoFinal, autoHost, autoPoints, autoView, choose } from './auto.mjs?v=4';
+import { autoFinal, autoHost, autoPoints, autoView, choose } from './auto.mjs?v=5';
 import { demoPack, bundledImages, legacyZodiacImages, zodiacPrompt } from './starter.mjs?v=17';
 export { demoPack };
 
