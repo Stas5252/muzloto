@@ -6,11 +6,11 @@ export function presenterLine(stage, game, pack, question) {
   const who=game.players[game.answering]?.name || '';
   const count=Object.keys(game.players).length;
   const miss=a.lastMiss;
-  const missLine=miss ? (miss.timeout ? 'Время вышло. ' : pick(['Не совсем! ','Увы, это неверно. ','Нет, правильный ответ другой. '],n) + (miss.penalty ? miss.name + ', минус ' + miss.penalty + ' очков. ' : '')) : '';
+  const missLine=miss && !miss.announced ? (miss.timeout ? 'Время вышло. ' : pick(['Не совсем! ','Увы, это неверно. ','Нет, правильный ответ другой. '],n) + (miss.penalty ? miss.name + ', минус ' + miss.penalty + ' очков. ' : '')) : '';
   const card=a.deck[a.index], next=a.deck[a.index+1];
   switch(stage) {
     case 'pick': {
-      if (a.index<0) return 'Всем привет! Добро пожаловать в квиз «Вне очереди»! Сегодня играют '+count+' человек. После вопроса ждём сигнала. Кто быстрее нажмёт, тот и отвечает. Начинаем! Жребий выпал на игрока: '+chooser+'. Тема и стоимость на выбор!';
+      if (a.index<0) return 'Всем привет! Добро пожаловать в квиз «Вне очереди»! Сегодня с нами '+count+' '+(count%10===1&&count%100!==11?'участник':count%10>=2&&count%10<=4&&(count%100<12||count%100>14)?'участника':'участников')+'. После вопроса ждём сигнала. Кто быстрее нажмёт, тот и отвечает. Начинаем! Жребий выпал на игрока: '+chooser+'. Тема и стоимость на выбор!';
       if (next?.final) return 'Ну что, друзья, обычные раунды позади. Впереди финал со ставками! '+chooser+', открывай финальный вопрос.';
       if (next && card && next.round!==card.round) {
         const leader=scores(game)[0];
