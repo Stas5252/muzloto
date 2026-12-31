@@ -1,4 +1,5 @@
-import { activeRound, activeFinal, findQuestion, roundIndex, chooser, awaitingHandoff, finalTopics, remover, packImage, packSound, modes } from './game.mjs?v=22';
+import { autoView, validAuto } from './auto.mjs?v=2';
+import { activeRound, activeFinal, currentQuestion, roundIndex, chooser, awaitingHandoff, finalTopics, remover, packImage, packSound, modes } from './game.mjs?v=24';
 import { bundledImages } from './starter.mjs?v=17';
 
 export const photoChunkSize = 16_000;
@@ -17,7 +18,7 @@ const integer = (value, min, max) => Number.isSafeInteger(value) && value >= min
 
 export function screenState(game, pack, invite = '', timer = null) {
   const displayingQuestion = game.phase === 'question' || game.phase === 'reveal';
-  const question = displayingQuestion ? findQuestion(pack, game.current) : null;
+  const question = displayingQuestion ? currentQuestion(pack, game) : null;
   const round = activeRound(pack, game);
   const board = game.phase === 'board';
   const finished = game.phase === 'results';
@@ -32,6 +33,7 @@ export function screenState(game, pack, invite = '', timer = null) {
     revision: game.revision,
     invite: game.phase === 'lobby' ? invite : '',
     session: {
+      auto: autoView(game, question),
       phase: game.phase, roundIndex: roundIndex(game), players: game.players, answering: game.answering,
       used: board ? game.used : [], showHint: game.showHint, opened: game.opened,
       verdicts, mode: game.mode || 'buzz', turn: chooser(game), handoff: awaitingHandoff(game, pack),
@@ -48,7 +50,7 @@ export function screenState(game, pack, invite = '', timer = null) {
           }))
         })) : []
       } : { title, note: '', categories: [] }),
-      final: final ? {
+      final: final && !game.auto ? {
         topic: inFinal || showdown ? final.topic : '',
         prompt: inFinal ? final.prompt : '',
         answer: settled ? final.answer : '',
@@ -85,6 +87,7 @@ export function validScreenState(frame) {
       !integer(session.roundIndex, 0, source.rounds.length - 1) ||
       !integer(photoLength, 0, maxPhotoLength)) return false;
 
+  if (!validAuto(session.auto, session.phase)) return false;
   const players = session.players;
   if (!players || typeof players !== 'object' || Array.isArray(players) || Object.keys(players).length > 12 ||
       !Object.entries(players).every(([id, p]) => playerId.test(id) && text(p?.name, 25) &&
@@ -114,7 +117,8 @@ export function validScreenState(frame) {
       !text(source.final?.topic, 60) || !text(source.final.prompt, 1200) || !text(source.final.answer, 650) ||
       !picture(source.final.image) || !picture(source.final.answerImage) || !track(source.final.audio)) return false;
   if (!['question', 'reveal'].includes(session.phase)) return question === null && photoLength === 0;
-  return typeof question?.id === 'string' && questionId.test(question.id) && text(question.category, 60) &&
+  return typeof question?.id === 'string' && (questionId.test(question.id) || (session.auto?.final && /^f\d{1,2}$/.test(question.id))) &&
+    text(question.category, 60) &&
     text(question.prompt, 1200) && text(question.answer, 650) && text(question.hint, 380) &&
     integer(question.value, 1, 9999) && ['normal', 'double', 'handoff', 'modifier'].includes(question.kind) &&
     picture(question.image) && picture(question.answerImage) && track(question.audio) && track(question.answerAudio) &&
