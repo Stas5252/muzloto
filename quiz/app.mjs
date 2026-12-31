@@ -2,9 +2,9 @@ import { createPresenter, presenterLine, speechBudget } from './presenter.mjs?v=
 import { autoPaces, autoView, deal, maxTypedAnswer, quickPack, revealSeconds, validAuto } from './auto.mjs?v=6';
 import { demoPack, validPack, restoreDraft, createGame, restoreGame, command, publicState, kinds, points,
   standings, activeRound, roundIndex, roundQuestions, remainingQuestions, activeFinal, settle, modes, turnPlayer,
-  chooser, awaitingHandoff, finalTopics, remover, paces, pace, answerTime, currentQuestion, packSound } from './game.mjs?v=28';
+  chooser, awaitingHandoff, finalTopics, remover, paces, pace, answerTime, currentQuestion, packSound } from './game.mjs?v=29';
 import { connectRoom, token, validRoom } from './relay.mjs?v=3';
-import { screenState, validScreenState, photoChunkSize, photoBatchSize, screenPhotoChunk, validScreenPhoto } from './screen.mjs?v=13';
+import { screenState, validScreenState, photoChunkSize, photoBatchSize, screenPhotoChunk, validScreenPhoto } from './screen.mjs?v=14';
 import { read, write, update, photoData } from './storage.mjs?v=3';
 import { listenForHost, pairHost, askPin, validPin, waitingUrl } from '../tv-pair.mjs?v=1';
 
@@ -1019,7 +1019,7 @@ function restoreFinalChecks(live) {
 
 function syncHost(changed = false, force = false, incomingAction) {
   if (!game) return;
-  if (changed) armClock();
+  if (changed) { armRace(); armClock(); }
   if (changed || force || Date.now() - lastPublicSend > 320) {
     connection?.send({ type: 'state', state: { ...publicState(game, pack), timer: timerView() } });
     lastPublicSend = Date.now();
@@ -1037,10 +1037,10 @@ function syncHost(changed = false, force = false, incomingAction) {
 
 // Buzzes that arrive close together are ranked by the reaction time each phone measured.
 function armRace() {
-  if (raceTimer || !game?.race?.length) return;
+  if (raceTimer || game?.paused || !game?.race?.length) return;
   raceTimer = setTimeout(() => {
     raceTimer = null;
-    if (game && settle(game)) {
+    if (game && !game.paused && settle(game)) {
       playSignal();
       syncHost(true);
     }
