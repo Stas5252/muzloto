@@ -1,9 +1,9 @@
-import { autoPaces, autoView, deal, maxTypedAnswer, quickPack, revealSeconds, validAuto } from './auto.mjs?v=2';
+import { autoPaces, autoView, deal, maxTypedAnswer, quickPack, revealSeconds, validAuto } from './auto.mjs?v=3';
 import { demoPack, validPack, restoreDraft, createGame, restoreGame, command, publicState, kinds, points,
   standings, activeRound, roundIndex, roundQuestions, remainingQuestions, activeFinal, settle, modes, turnPlayer,
-  chooser, awaitingHandoff, finalTopics, remover, paces, pace, answerTime, currentQuestion, packSound } from './game.mjs?v=24';
+  chooser, awaitingHandoff, finalTopics, remover, paces, pace, answerTime, currentQuestion, packSound } from './game.mjs?v=25';
 import { connectRoom, token, validRoom } from './relay.mjs?v=3';
-import { screenState, validScreenState, photoChunkSize, photoBatchSize, screenPhotoChunk, validScreenPhoto } from './screen.mjs?v=9';
+import { screenState, validScreenState, photoChunkSize, photoBatchSize, screenPhotoChunk, validScreenPhoto } from './screen.mjs?v=10';
 import { read, write, update, photoData } from './storage.mjs?v=3';
 import { listenForHost, pairHost, askPin, validPin, waitingUrl } from '../tv-pair.mjs?v=1';
 
@@ -407,6 +407,7 @@ async function askAutoPack(packId) {
   dialog.setAttribute('aria-labelledby', 'auto-setup-title');
   dialog.innerHTML = `<form method="dialog"><h2 id="auto-setup-title">Без ведущего</h2>
     <label>Набор вопросов<select name="pack" disabled><option>Загружаем наборы…</option></select></label>
+    <label>Правила<select name="style"><option value="race">Кто быстрее · автоматический ведущий</option><option value="all">Все отвечают одновременно</option></select></label>
     <label data-length hidden>Длина партии<select name="length"><option value="short">Короткая · до 4 вопросов из каждого раунда</option>
       <option value="full">Все вопросы с готовыми ответами</option></select></label>
     <p class="muted" data-setup-note></p>
@@ -421,7 +422,7 @@ async function askAutoPack(packId) {
   return new Promise(resolve => {
     dialog.addEventListener('close', () => {
       const settings = dialog.returnValue === 'start' && !select.disabled
-        ? { id: select.value, format: select.value === 'quick' ? 'quick' : form.elements.namedItem('length').value } : null;
+        ? { id: select.value, style: form.elements.style.value, format: select.value === 'quick' ? 'quick' : form.elements.namedItem('length').value } : null;
       dialog.remove();
       resolve(settings);
     }, { once: true });
@@ -460,7 +461,7 @@ function renderHome() {
       <p class="intro">Играйте с друзьями на телефонах и большом экране.</p>
       ${resume}
       <button class="auto-entry" type="button" data-action="auto">
-        <span><strong>Без ведущего</strong><small>Выберите готовый набор или разминку</small></span><b aria-hidden="true">→</b>
+        <span><strong>Без ведущего</strong><small>Автоматический ведущий · кто быстрее</small></span><b aria-hidden="true">→</b>
       </button>
       <p class="classic-label">С ведущим</p>
       <div class="hero-facts"><strong>${questionLabel(count)}</strong>${photos ? `<span>${questionLabel(photos)} с фото</span>` : ''}${chosen.finals ? '<span>Финал со ставками</span>' : ''}</div>
@@ -558,9 +559,9 @@ function autoLobby() {
   return `<div class="dashboard auto-lobby">
     <section class="panel lobby-copy">
       <p class="eyebrow">Без ведущего · ${questionLabel(game.auto.deck.length)}</p><h1>${escape(pack.title)}</h1>
-      <p>Выбирайте вариант или вводите ответ с телефона. Игра сама покажет решение и начислит очки.</p>
-      <p class="muted">За верный ответ +100, в финале +200. С третьего верного ответа подряд ещё +50 за каждый.</p>
-      <h2>Время на вопрос</h2>
+      <p>${game.auto.style === 'race' ? 'Случайный игрок выбирает тему. Слушайте вопрос, после сигнала жмите кнопку. Отвечает самый быстрый! При ошибке право ответа переходит дальше.' : 'Выбирайте вариант или вводите ответ с телефона. Игра сама покажет решение и начислит очки.'}</p>
+      <p class="muted">Игра проверяет ответы и начисляет очки автоматически.</p>
+      ${game.auto.style !== 'race' ? action('race-enable', 'Кто быстрее · автоматический ведущий', '', 'primary') : ''}<h2>Время на вопрос</h2>
       <div class="actions" role="group" aria-label="Время на вопрос">${autoPaces.map(seconds =>
         action('pace', seconds + ' с', `data-seconds="${seconds}" aria-pressed="${game.pace === seconds}"`, game.pace === seconds ? 'primary' : '')).join('')}</div>
       <h2>Игроки <span class="count">${count}/12</span></h2>
@@ -576,7 +577,34 @@ function autoLobby() {
   </div>`;
 }
 
+function racePanel(view, question, phase, paused, id, pending = false) {
+  const name = escape(view.name), answering = escape(view.answeringName);
+  const own = Boolean(id && id === view.answering);
+  const canPick = !paused && id === view.chooser && !pending;
+  const timer = '<b data-seconds-left></b>';
+  if (phase === 'board') return `<section class="panel auto-card"><p class="eyebrow">Выбор темы · раунд ${view.round}</p><h1>${canPick ? 'Твой ход!' : name + ' выбирает тему'}</h1>
+    <p class="intro">${canPick ? 'Выбери тему следующего вопроса.' : 'Ждём выбор игрока. Если время выйдет, тема выберется сама.'}</p>
+    <div class="auto-options">${view.topics.map(t => canPick ? action('race-topic', escape(t.title), `data-id="${escape(t.id)}"`, 'primary') : `<div class="auto-option"><span>${escape(t.title)}</span></div>`).join('')}</div>
+    <div class="auto-status"><strong>${paused ? 'Пауза' : 'Выбор темы'}</strong>${timer}</div></section>`;
+  if (!question) return '';
+  const reveal = phase === 'reveal';
+  const picture = reveal && question.answerImage || question.image;
+  const canBuzz = Boolean(id && view.opened && !view.buzzed.includes(id) && !paused && !pending);
+  const status = paused ? 'Пауза' : reveal ? 'Правильный ответ' : view.stage === 'read' ? 'Слушаем вопрос…' :
+    view.answering ? (own ? 'Твой ответ!' : 'Отвечает ' + answering) : view.racing ? 'Фиксируем первое нажатие…' : 'Жмите кнопку!';
+  return `<section class="panel auto-card${picture ? ' with-photo' : ''}" data-number="${view.number}" data-phase="${phase}">
+    <div class="auto-meta"><span>${view.number} / ${view.total} · ${escape(question.category)}</span><strong>Раунд ${view.round}</strong></div>
+    <div class="auto-body">${picture ? `<img class="auto-photo" src="${escape(picture)}" alt="Фото к вопросу">` : ''}
+      <div class="auto-copy"><h1>${escape(question.prompt)}</h1>
+      ${reveal ? `<div class="auto-fact"><strong>${escape(question.answer)}</strong>${view.explanation ? '<p>' + escape(view.explanation) + '</p>' : ''}${id && view.gains?.[id] ? '<p>+' + view.gains[id] + ' очков!</p>' : ''}</div>` :
+      own && !paused ? (view.choices.length ? `<div class="auto-options">${view.choices.map((c,i) => action('choose', escape(c), 'data-choice="' + i + '" ' + (pending ? 'disabled' : ''), 'primary')).join('')}</div>` :
+        `<form class="auto-answer-form"><input name="answer" required maxlength="${maxTypedAnswer}" placeholder="Твой ответ" autocomplete="off" ${pending ? 'disabled' : ''}><button class="button primary" ${pending ? 'disabled' : ''}>Ответить</button></form>`) :
+      id ? `<button class="buzzer compact" data-action="race-buzz" ${canBuzz ? '' : 'disabled'}><span>↯</span><strong>${canBuzz ? 'Ответить' : status}</strong></button>` : ''}
+      ${!reveal && packSound(question.audio) && id ? `<audio controls preload="none" src="${escape(question.audio)}"></audio>` : ''}
+      </div></div><div class="auto-status"><strong role="status">${status}</strong>${timer}</div></section>`;
+}
 function autoPanel(view, question, phase, paused, people, id, selected, sending = false, typed = '') {
+  if (view.style === 'race') return racePanel(view,question,phase,paused,id,sending);
   const reveal = phase === 'reveal';
   const image = (reveal && question.answerImage) || question.image;
   const audio = reveal ? question.answerAudio : question.audio;
@@ -647,6 +675,7 @@ function lobby() {
   return `<div class="dashboard">
     <section class="panel lobby-copy"><p class="eyebrow">Комната открыта</p><h1>${escape(pack.title)}</h1>
       ${lobbySteps()}
+      <div class="actions">${action('race-enable', 'Автоматический ведущий · кто быстрее', '', 'primary')}</div>
       <div class="actions">${action('start', 'Начать игру', '', 'primary')}${action('copy', 'Скопировать ссылку')}</div>
       <h2>Режим ответов</h2>${modeSwitch()}
       <h2>Таймер</h2>${paceSwitch()}
@@ -675,6 +704,7 @@ function renderHost() {
     ${picker ? `<p class="turn-note">${game.mode === 'turns' ? 'Выбирает и отвечает первым' : 'Выбирает вопрос'}: <strong>${escape(picker)}</strong></p>` : ''}
     ${cardGrid(round, game.used, true)}${modeSwitch()}${paceSwitch()}</section>`;
   if (phase === 'intermission') content = intermission(pack, game, true);
+  if (game.auto?.style === 'race' && phase === 'board') content = racePanel(autoView(game,null), null, phase, game.paused, game.auto.seat);
   if (game.auto && current) {
     const seat = game.auto.seat;
     content = autoPanel(autoView(game, current), current, phase, game.paused,
@@ -779,6 +809,7 @@ function presentation(session, source, question, invite = '', show = {}) {
     ${invite ? `<div class="invite"><div id="join-qr"></div><p class="join-link">${escape(invite.replace(/^https?:\/\//, ''))}</p></div>` : ''}
     <div class="center"><p class="eyebrow">Собираем игроков</p><h1>${escape(source.title)}</h1>
     ${invite ? '<p class="intro">Наведите камеру телефона на QR-код, чтобы войти в игру.</p>' : ''}${scoreList(standings(session))}</div></section>`;
+  else if (session.auto?.style === 'race' && session.phase === 'board') content = racePanel(session.auto,null,session.phase,session.paused);
   else if (session.auto && question) content = autoPanel(session.auto, question, session.phase,
     session.paused, Object.keys(session.players).length);
   else if (session.phase === 'board' && show.splash) content = roundSplash(source, session);
@@ -802,6 +833,21 @@ function presentation(session, source, question, invite = '', show = {}) {
 // The clocks belong to the host: «buzz» runs while the buttons are open, «answer» while somebody answers.
 let clock = null;
 let clockTimer;
+function narrateRace(stage, question) {
+  if (!window.speechSynthesis || game.paused) return;
+  const name = game.players[game.chooser]?.name || '';
+  const answerer = game.players[game.answering]?.name || '';
+  const copy = {pick: name + ', выбирай тему!', read: question?.prompt || 'Слушайте вопрос.', buzz: 'Время! Кто быстрее?', answer: answerer + ', твой ответ.', reveal: 'Правильный ответ: ' + (question?.answer || '')}[stage];
+  if (!copy) return;
+  try {
+    speechSynthesis.cancel();
+    const voice = new SpeechSynthesisUtterance(copy);
+    voice.lang = 'ru-RU'; voice.rate = 1.04;
+    const russian = speechSynthesis.getVoices().find(v => v.lang.startsWith('ru'));
+    if (russian) voice.voice = russian;
+    speechSynthesis.speak(voice);
+  } catch {}
+}
 function timerView() {
   return clock && { kind: clock.kind, total: clock.total,
     left: Math.max(0, Math.min(clock.total, Math.round(clock.left ?? clock.until - Date.now()))) };
@@ -810,18 +856,25 @@ function timerView() {
 function armClock() {
   const seconds = game ? pace(game) : 0;
   // The answer clock starts for whoever pressed the button or answers after a miss: they have heard the question already.
-  const kind = game.auto ? (game.phase === 'question' ? 'buzz' : game.phase === 'reveal' ? 'answer' : '') :
+  const race = game.auto?.style === 'race';
+  const stage = race ? (game.phase === 'board' ? 'pick' : game.phase === 'reveal' ? 'reveal' :
+    game.phase === 'question' ? (game.auto.stage === 'read' ? 'read' : game.answering ? 'answer' : game.race.length ? '' : 'buzz') : '') : '';
+  const kind = race ? (stage ? (['answer','reveal'].includes(stage) ? 'answer' : 'buzz') : '') :
+    game.auto ? (game.phase === 'question' ? 'buzz' : game.phase === 'reveal' ? 'answer' : '') :
     !seconds || game.phase !== 'question' ? '' : game.answering ? (game.opened || game.buzzed.length > 1 ? 'answer' : '') :
     game.opened && !game.race?.length ? 'buzz' : '';
   // A player who joins the queue must not restart the clock of the one who is answering.
-  const key = kind && [kind, game.ticket, game.answering || game.buzzed.length].join(':');
+  const key = kind && [kind, game.ticket, stage, game.answering || (race ? '' : game.buzzed.length)].join(':');
   if (!kind) clock = null;
   else if (clock?.key !== key) {
     const audio = game.auto && currentQuestion(pack, game)?.audio;
-    const total = (kind === 'buzz' ? (audio ? Math.max(30, seconds) : seconds) : game.auto ? revealSeconds : answerTime) * 1000;
+    const q = currentQuestion(pack,game);
+    const total = (race ? ({ pick: 20, read: audio ? 25 : Math.max(4, Math.min(35, Math.ceil((q?.prompt.length || 0)/13)+2)), buzz: seconds, answer: answerTime, reveal: revealSeconds })[stage] :
+      kind === 'buzz' ? (audio ? Math.max(30, seconds) : seconds) : game.auto ? revealSeconds : answerTime) * 1000;
     clock = { key, kind, total, until: Date.now() + total };
+    if (race) { narrateRace(stage, q); if(stage === 'buzz') playSignal(); }
   }
-  if (clock && game.paused && clock.left === undefined) clock.left = Math.max(0, clock.until - Date.now());
+  if (clock && game.paused && clock.left === undefined) { clock.left = Math.max(0, clock.until - Date.now()); if (race) window.speechSynthesis?.cancel(); }
   if (clock && !game.paused && clock.left !== undefined) {
     clock.until = Date.now() + clock.left;
     delete clock.left;
@@ -916,7 +969,7 @@ function syncHost(changed = false, force = false, incomingAction) {
     sendScreen();
     saveLive().catch(localError);
     // Keep the creator's buttons mounted while a different player answers.
-    const counter = incomingAction === 'choose' && game.phase === 'question' && app.querySelector('[data-votes]');
+    const counter = game.auto?.style !== 'race' && incomingAction === 'choose' && game.phase === 'question' && app.querySelector('[data-votes]');
     if (counter) counter.textContent = `Ответили ${Object.keys(game.auto.votes).length} из ${Object.keys(game.players).length}`;
     else renderHost();
   }
@@ -944,7 +997,7 @@ function startHost() {
   connection = connectRoom(room, frame => {
     if (frame.type !== 'player') return;
     if (game.auto?.seat && frame.action?.id === game.auto.seat) return;
-    if (game.auto && frame.action?.type === 'choose' && voteExpired()) return;
+    if (game.auto && ['choose','topic','buzz'].includes(frame.action?.type) && voteExpired() && !game.race?.length) return;
     const changed = command(game, pack, frame.action);
     if (changed) armRace();
     syncHost(changed, false, frame.action?.type);
@@ -953,11 +1006,11 @@ function startHost() {
     syncHost(false, true);
   });
   const activeTvRoom = tvRoom;
-  if (game.auto) {
+  {
     // Refresh all screens after a lost transition, even if nobody is tapping.
     const refresh = setInterval(() => {
       if (tvRoom !== activeTvRoom || !game) return clearInterval(refresh);
-      if (game.phase === 'question' || game.phase === 'reveal') {
+      if (game.auto && ['board','question','reveal'].includes(game.phase)) {
         syncHost(false, true);
         sendScreen();
       }
@@ -1033,7 +1086,7 @@ async function launch(automatic = null) {
   try {
     const nextPack = automatic?.id === 'quick' ? validPack(quickPack()) :
       await loadPack(automatic?.id ?? (previous === 'home' ? chosenPack : 'draft'));
-    const auto = automatic && deal(nextPack, { format: automatic.format });
+    const auto = automatic && deal(nextPack, { format: automatic.format, style: automatic.style });
     if (auto && !auto.deck.length) throw new Error('В этом наборе нет вопросов, которые игра может проверить сама.');
     if (previousRoom) await retire(previousRoom);
     pack = nextPack;
@@ -1206,7 +1259,18 @@ async function hostButton(button) {
       message('Звук запущен на ТВ.');
       return;
     }
+    if (type === 'race-enable' && game.phase === 'lobby') {
+      const auto = deal(pack,{format:'full',style:'race',seat:game.auto?.seat || null});
+      if (!auto.deck.length) return message('Нет вопросов с готовыми ответами.');
+      game.auto = auto; game.mode = 'buzz'; game.pace = 15; game.revision++; syncHost(true); return;
+    }
     if (game.auto && type === 'sit') return askSeat();
+    if (game.auto?.style === 'race' && ['race-topic','race-buzz'].includes(type)) {
+      const seat = game.auto.seat;
+      if (seat && !voteExpired() && command(game,pack,{type:type === 'race-topic' ? 'topic' : 'buzz', id:seat, ticket:game.ticket, topic:id,
+          ms: Math.max(0,Math.round(Date.now() - (clock?.until - clock?.total || Date.now())))})) { armRace(); syncHost(true); }
+      return;
+    }
     if (game.auto && type === 'choose') {
       chooseOnDevice(Number(button.dataset.choice));
       return;
@@ -1409,7 +1473,7 @@ function initPlayer() {
 
   // The reaction clock starts when this phone shows the open button, whatever the network delay was.
   function watchButton() {
-    const lit = !state.auto && state.phase === 'question' && state.opened && !state.answering && state.mode !== 'turns' &&
+    const lit = (!state.auto || state.auto.style === 'race') && state.phase === 'question' && state.opened && !state.answering && state.mode !== 'turns' &&
       Boolean(player) && !state.buzzed.includes(player.id);
     if (lit && !wasLit) {
       litAt = performance.now();
@@ -1486,6 +1550,18 @@ function initPlayer() {
     const sameStep = previousPanel?.dataset.phase === state.phase && previousPanel.dataset.ticket === state.ticket &&
       previousPanel.dataset.step === step;
     let content;
+    if (state.auto?.style === 'race' && ['board','question','reveal'].includes(state.phase)) {
+      const prior = app.querySelector('.auto-answer-form input');
+      const value = prior?.value;
+      const signature = [state.ticket,state.phase,state.auto.stage,state.auto.answering,state.auto.opened,state.auto.buzzed.join(','),state.paused,pending?.type,me.score].join('|');
+      if (app.querySelector('.auto-card')?.dataset.signature !== signature) {
+        app.innerHTML = `<div class="player-seat"><strong>${escape(me.name)}</strong><span>${me.score} очков</span></div>` +
+          racePanel(state.auto,state,state.phase,state.paused,me.id,Boolean(pending));
+        app.querySelector('.auto-card').dataset.signature = signature;
+        if (value && app.querySelector('.auto-answer-form input')) app.querySelector('.auto-answer-form input').value = value;
+      }
+      showTimer(state.timer,state.paused); showSeconds(); return;
+    }
     if (state.auto && ['question', 'reveal'].includes(state.phase)) {
       const choice = selected?.ticket === state.ticket && selected.id === me.id ? selected.choice : undefined;
       const active = pending?.type === 'choose';
@@ -1643,7 +1719,7 @@ function initPlayer() {
     }
     state = next;
     watchButton();
-    if (player && state.auto && state.phase === 'question' && !state.paused && !pending &&
+    if (player && state.auto && state.auto.style !== 'race' && state.phase === 'question' && !state.paused && !pending &&
         !state.auto.submitted.includes(player.id)) {
       if (selected?.id === player.id && selected.ticket === state.ticket) {
         reliable({ type: 'choose', choice: selected.choice });
@@ -1657,18 +1733,25 @@ function initPlayer() {
   setNetwork(currentNetwork);
   function submitChoice(choice) {
     if (!player || !state?.auto || state.paused || state.phase !== 'question' || pending ||
-        state.auto.submitted.includes(player.id)) return;
+        state.auto.submitted.includes(player.id) || (state.auto.style === 'race' && state.auto.answering !== player.id)) return;
     selected = { choice, ticket: state.ticket, id: player.id };
     remember(choiceKey, selected);
     reliable({ type: 'choose', choice });
   }
   // A touch counts the moment the finger lands; a click event arrives only after it lifts.
   app.addEventListener('pointerdown', event => {
-    if (event.target.closest('.buzzer')) press();
+    if (event.target.closest('[data-action="race-buzz"]')) {
+      if (state?.auto?.opened && !state.paused && !pending && !state.auto.buzzed.includes(player?.id))
+        reliable({type:'buzz',ms:Math.max(0,Math.round(performance.now()-litAt))});
+    } else if (event.target.closest('.buzzer')) press();
   });
   app.addEventListener('click', event => {
     const type = event.target.closest('[data-action]')?.dataset.action;
     if (type === 'buzz' && event.detail === 0) press();
+    if (type === 'race-buzz' && event.detail === 0 && state?.auto?.opened && !state.paused && !pending && !state.auto.buzzed.includes(player?.id))
+      reliable({type:'buzz',ms:Math.max(0,Math.round(performance.now()-litAt))});
+    if (type === 'race-topic' && state?.auto?.chooser === player?.id && state.phase === 'board' && !state.paused)
+      reliable({type:'topic',topic:event.target.closest('[data-action]').dataset.id});
     if (type === 'choose') submitChoice(Number(event.target.closest('[data-action]').dataset.choice));
     if (type === 'strike') reliable({ type: 'strike', topic: Number(event.target.closest('[data-action]').dataset.topic) });
     if (type === 'change-name') {
@@ -1768,10 +1851,10 @@ function initTv() {
     const entered = phase => is.phase === phase && was?.phase !== phase;
     clearTimeout(holdTimer);
     hold = null;
-    if (was?.phase === 'board' && is.phase === 'question' && before.source.rounds[is.roundIndex]?.categories.length) {
+    if (is.auto?.style !== 'race' && was?.phase === 'board' && is.phase === 'question' && before.source.rounds[is.roundIndex]?.categories.length) {
       keep({ snapshot: before, picked: now.question.id }, 900);
       playCue('pick');
-    } else if (is.phase === 'board' && ['lobby', 'intermission'].includes(was?.phase)) {
+    } else if (is.auto?.style !== 'race' && is.phase === 'board' && ['lobby', 'intermission'].includes(was?.phase)) {
       keep({ snapshot: now, splash: true }, 1500 + 400 * now.source.rounds[is.roundIndex].categories.length);
       playCue('round');
     }
