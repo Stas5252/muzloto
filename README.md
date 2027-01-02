@@ -1,62 +1,68 @@
-# 🎵 МузЛото — Музыкальное Бинго для вечеринок и компаний
+# MuzLoto
 
-Интерактивное музыкальное лото с бочонками, живым поиском любых песен из интернета и автоматической проверкой карточек. Играйте на большом экране ТВ или компьютера, а игроки участвуют со своих смартфонов!
+[Play in your browser](https://stas5252.github.io/muzloto/) · [Инструкция на русском](README.ru.md) · [Report a problem](https://github.com/Stas5252/muzloto/issues/new)
 
-🌐 **Главное меню с выбором игры (GitHub Pages)**: [https://stas5252.github.io/muzloto/](https://stas5252.github.io/muzloto/)  
-🎵 **МузЛото**: [https://stas5252.github.io/muzloto/muzloto.html](https://stas5252.github.io/muzloto/muzloto.html)  
-❓ **Квиз «Вне очереди»**: [https://stas5252.github.io/muzloto/quiz/](https://stas5252.github.io/muzloto/quiz/)  
-📱 **Пульт ведущего**: [https://stas5252.github.io/muzloto/tv.html](https://stas5252.github.io/muzloto/tv.html)
-📱 **Карточка игрока**: [https://stas5252.github.io/muzloto/play.html](https://stas5252.github.io/muzloto/play.html)
+MuzLoto brings two party games to a shared screen. In **music bingo**, players listen for the songs on their cards. In **Вне очереди**, a live quiz, they use their phones as buzzers or answer together. The person who starts the quiz can play too.
 
-## Пульт на телефоне и отдельный экран ТВ
+The game interface and built-in question packs are in Russian. The instructions below include the button labels you’ll see on screen.
 
-1. Откройте пульт ведущего на телефоне, выберите треки и создайте комнату.
-2. Нажмите «Скопировать ссылку ТВ» и откройте её в браузере телевизора.
-3. Нажмите «Включить звук на ТВ» на телевизоре. Оставьте пульт открытым на телефоне.
+## Try a round on one phone
 
-Пульт управляет бочонками, паузой и перемоткой. ТВ показывает лобби с QR-кодом, сыгравшие треки и карточку победителя. Когда ТВ воспроизводит облачную запись или онлайн-превью, звук пульта отключается. Если трек выбран из локальной папки на телефоне, он по-прежнему звучит с телефона.
+1. Open the [quiz](https://stas5252.github.io/muzloto/quiz/) and tap **Без ведущего** (play without a host).
+2. Pick **Разминка · 12 вопросов** (12-question warm-up). Under **Правила** (rules), select **Все отвечают одновременно** (everyone answers together).
+3. Tap **Создать комнату** (create room), then **Я тоже играю** (join as a player). Enter your name and tap **Войти** (join).
+4. Tap **Начать игру** (start). Answer on your phone. The game reveals the solution and updates the scores.
 
----
+For a group, share the room link or let friends scan the QR code before you start. The quiz supports up to 12 players. Keep the room creator’s tab open throughout the game.
 
-## 🌟 Возможности
+## Choose a game
 
-- **🎱 Настоящее русское лото**:
-  - Каждому треку присваивается номер бочонка.
-  - Бочонки вытягиваются из мешка **случайно** (№ 22, № 7, № 14...) с традиционными народными прозвищами («Утята», «Топорики», «Барабанные палочки»).
-  - На карточках игроков в телефонах чётко указан номер бочонка и название песни.
-- **🎵 Основной набор из 43 песен**:
-  - По умолчанию отрывок звучит один раз, и через 4 секунды игра вытягивает следующий бочонок.
-  - Чтобы использовать полные записи, нажмите «Подключить папку с музыкой» на экране ведущего. Счётчик покажет, сколько файлов совпало с набором.
-  - Кнопка «Доиграть трек» запускает полную запись с начала и ждёт её окончания перед автопереходом. Браузер читает файлы из выбранной папки ведущего.
-- **🔍 Поиск любых треков из интернета**:
-  - Находите любых артистов и песни за 1 секунду с предварительным прослушиванием отрывка.
-- **🔥 Готовые коллекции хитов (1 клик)**:
-  - *«Новая школа: Крид, Дора, SODA LUV, Toxi$, Big Baby Tape, OG Buda»*
-  - *«Хиты 90-х и 2000-х: Руки Вверх, Иванушки, Тату, Звери»*
-  - *«Русский Рок & Легенды: Кино, Король и Шут, Би-2, Сплин, Ария»*
-  - *«Мировые Поп-Хиты: Queen, Michael Jackson, Dua Lipa, The Weeknd»*
-  - *«Современные Чарты: Anna Asti, Macan, Баста, Miyagi, JONY»*
-  - *«Саундтреки & Кино: Интерстеллар, Пираты Карибского моря, Брат 2»*
-- **📋 Табло выпавших бочонков (Call Board)**:
-  - Лента всех сыгравших номеров для удобной сверки карточек.
-- **🏆 Проверка БИНГО на экране ТВ**:
-  - При нажатии «БИНГО» карточка победителя с подсветкой собранной линии выводится на экран ТВ для всеобщего подтверждения.
+| Mode | How it works |
+| --- | --- |
+| [Music bingo](https://stas5252.github.io/muzloto/muzloto.html) | Each song has a number. The host draws tracks at random, players mark matches, and the game checks bingo claims against the draw history. |
+| Automatic quiz · Кто быстрее | A player picks a topic. After the signal, the fastest player gets the first attempt. A wrong answer costs points and passes play to the next person. Choose typed answers or multiple choice in the lobby. |
+| Automatic quiz · Все отвечают одновременно | Everyone answers before the timer expires. The game scores answers and awards a bonus for a run of correct answers. |
+| Hosted quiz · С ведущим | A human host runs the board, judges answers and manages the final wagers. Use **Редактор вопросов** to edit questions, add pictures or export a pack as JSON. |
 
----
+### Host music bingo
 
-## 💻 Локальный запуск (Node.js)
+Open the [host controls](https://stas5252.github.io/muzloto/tv.html). Select at least 9 tracks for a 3×3 card or 16 for a 4×4 card. Tap **Создать комнату**, let players scan the QR code, then tap **Начать игру**. Players can also open the [player page](https://stas5252.github.io/muzloto/play.html).
 
-```bash
-# 1. Установите зависимости
-npm install
+To use recordings you have permission to play, choose **Подключить папку с музыкой** and check how many tracks matched. Local files play on the device that selected them.
 
-# 2. Запустите сервер
+### Add a TV or projector
+
+Open the [shared screen](https://stas5252.github.io/muzloto/screen.html) in the TV browser. On the host device, tap **Подключить ТВ** and enter the code displayed on the TV. If the screen is silent, enable audio on the TV itself. The TV pairing code connects a display. Players join through the room invitation.
+
+## Run locally
+
+You’ll need Git, Node.js and npm. Run these commands on a computer connected to the same trusted network as the players.
+
+```sh
+git clone https://github.com/Stas5252/muzloto.git
+cd muzloto
+npm ci
 npm start
-# или
-node server.js
 ```
 
-Сервер запустится на `http://localhost:3000`.
-- Чтобы разрешить сброс общего рейтинга с экрана ведущего, задайте `MUZLOTO_STATS_RESET_PASSWORD` в окружении перед запуском Node.js. При сбросе браузер запросит этот пароль.
-- ТВ / Ведущий: `http://localhost:3000/tv.html`
-- Игроки: `http://IP_КОМПЬЮТЕРА:3000/play.html` (или по QR-коду с экрана ТВ).
+Open [the menu](http://localhost:3000/) or [the quiz](http://localhost:3000/quiz/) on that computer. For phones, use the computer’s Wi-Fi address printed by the server in place of `localhost`. If a QR code points to the wrong network, reopen the host page using the Wi-Fi address before sharing it.
+
+The server listens on all interfaces and uses port 3000 by default. Set `PORT` to change it. To allow leaderboard resets, set `MUZLOTO_STATS_RESET_PASSWORD` in the server environment. Online previews and cloud audio still need internet access.
+
+## Development
+
+The Node server serves [public/](public/) at the site root and [quiz/](quiz/) at `/quiz/`. The quiz uses [Socket.IO locally and network relays on GitHub Pages](quiz/relay.mjs). Start with [game rules](quiz/game.mjs), [automatic hosting](quiz/auto.mjs) or [the quiz interface](quiz/app.mjs).
+
+Run the checks separately from the project root after installing dependencies.
+
+| Command | Coverage |
+| --- | --- |
+| `npm run test:rules` | Winning patterns on 3×3 and 4×4 cards |
+| `npm run test:quiz` | Hosted and automatic quiz rules |
+| `npm run test:server` | Room lifecycle and player connections |
+
+When reporting a problem, include the game mode, device, browser, steps to reproduce and what you expected to happen. Omit private room links, passwords and player details.
+
+## License
+
+The [MIT License](LICENSE) covers Stanislav Butov’s original application code and documentation. Music, recordings, artwork, photographs, fonts, question and song collections, and third-party software are outside this grant, including content embedded in source files or copied into distribution folders. Their respective owners retain their rights. See the [quiz photo credits](https://stas5252.github.io/muzloto/quiz/credits.html) for individual attributions and terms.
